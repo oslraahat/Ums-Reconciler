@@ -323,17 +323,54 @@
   }
 
   /* Listen for one AJAX answer whose address matches, from jQuery or plain XHR/fetch. */
+  /* Every XHR and fetch the page makes, heard at the source. 14.99.0 listened to jQuery's
+     ajaxComplete only; on ums-4 (01 Dec 2026) Create Exam's request went out and the exam was made,
+     but ajaxComplete never fired (a request sent with global:false, or not through jQuery), so a
+     successful Submit read as "no answer". The hooks are installed once per page and pass each
+     finished request to whoever is listening. */
+  function hooks() {
+    if (root.__umsExamHear) return root.__umsExamHear;
+    const subs = [];
+    const emit = function (url, status, text) {
+      let j = null; try { j = JSON.parse(text); } catch (e) {}
+      subs.slice().forEach(function (fn) { try { fn({ url: String(url || ""), status: status, json: j, text: String(text || "").slice(0, 300) }); } catch (e) {} });
+    };
+    const XO = root.XMLHttpRequest && root.XMLHttpRequest.prototype;
+    if (XO && !XO.__umsHooked) {
+      const open = XO.open, send = XO.send;
+      XO.open = function (m, u) { this.__umsUrl = u; return open.apply(this, arguments); };
+      XO.send = function () {
+        const x = this;
+        x.addEventListener("loadend", function () { let t = ""; try { t = x.responseType === "" || x.responseType === "text" ? x.responseText : ""; } catch (e) {} emit(x.responseURL || x.__umsUrl, x.status, t); });
+        return send.apply(this, arguments);
+      };
+      XO.__umsHooked = true;
+    }
+    if (root.fetch && !root.fetch.__umsHooked) {
+      const f0 = root.fetch;
+      const f1 = function (input, init) {
+        const url = typeof input === "string" ? input : (input && input.url) || "";
+        return f0.apply(this, arguments).then(function (res) {
+          try { res.clone().text().then(function (t) { emit(res.url || url, res.status, t); }, function () {}); } catch (e) {}
+          return res;
+        });
+      };
+      f1.__umsHooked = true;
+      root.fetch = f1;
+    }
+    root.__umsExamHear = { subs: subs };
+    return root.__umsExamHear;
+  }
+  hooks();
+  /* One finished request whose address matches `re`, or null after `ms`. */
   function hear(re, ms) {
+    const H = hooks();
     return new Promise(function (resolve) {
       let done = false;
-      const fin = function (v) { if (done) return; done = true; clearTimeout(t); try { if (root.jQuery) root.jQuery(document).off("ajaxComplete", jq); } catch (e) {} resolve(v); };
+      const on = function (r) { if (re.test(r.url)) fin(r); };
+      const fin = function (v) { if (done) return; done = true; clearTimeout(t); const i = H.subs.indexOf(on); if (i >= 0) H.subs.splice(i, 1); resolve(v); };
       const t = setTimeout(function () { fin(null); }, ms);
-      const jq = function (ev, xhr, settings) {
-        if (!settings || !re.test(settings.url || "")) return;
-        let j = null; try { j = xhr.responseJSON || JSON.parse(xhr.responseText); } catch (e) {}
-        fin({ status: xhr.status, json: j, text: String(xhr.responseText || "").slice(0, 300) });
-      };
-      if (root.jQuery) root.jQuery(document).on("ajaxComplete", jq);
+      H.subs.push(on);
     });
   }
 
@@ -396,11 +433,29 @@
     const box = q("#ExamCode");
     if (!box) return { ok: false, why: "Exam Code-এর ঘর (#ExamCode) পাতায় নেই" };
     const tag = "[" + String(exam.examCode).trim() + "]";
-    const rowsSel = "ul.typeahead.dropdown-menu li a, .tt-menu .tt-suggestion";
-    const visible = function () { return [].filter.call(document.querySelectorAll(rowsSel), function (el) { return el.offsetParent !== null; }); };
+    /* The suggestions of THIS box's own menu (corejs-typeahead wraps the input in
+       .twitter-typeahead with its .tt-menu; the old bootstrap plugin put a ul.typeahead beside it).
+       Not filtered by visibility: building the widget takes focus away, so on ums-4 the right row
+       was there but hidden. Picked only by its exact "[code]" lead, so a stale list cannot pass. */
+    const visible = function () {
+      const b = q("#ExamCode"), wrap = b && (b.closest(".twitter-typeahead") || b.parentElement);
+      if (!wrap) return [];
+      return [].slice.call(wrap.querySelectorAll(".tt-menu .tt-suggestion, ul.typeahead.dropdown-menu li a"));
+    };
+    /* The page binds its typeahead lazily, from its own "input" handler, and the widget takes the
+       text in the box at that moment as its starting query — so one event only builds the widget
+       and searches nothing (ums-4, 01 Dec 2026: real typing found the exam, a single event did
+       not). First event: all but the last character, which builds it; then the whole name, a
+       changed query, which searches. The box is looked up again: building it re-wraps the input. */
+    const name = String(exam.examName);
     box.focus();
-    box.value = String(exam.examName);
+    box.value = name.slice(0, -1);
     fire(box, ["input", "keyup"]);
+    await sleep(500);
+    const box2 = q("#ExamCode") || box;
+    box2.focus();
+    box2.value = name;
+    fire(box2, ["input", "keyup"]);
     const row = await waitFor(function () { return visible().find(function (el) { return txt(el).indexOf(tag) === 0; }) || null; }, 10000);
     if (!row) return { ok: false, why: "Exam typeahead-এ " + tag + " আসেনি। এসেছে: " + visible().map(txt).join(" | ").slice(0, 300) };
     row.dispatchEvent(new MouseEvent("mouseenter", { bubbles: true }));
@@ -623,7 +678,13 @@
      row through the page's own modal — picked by [code], every unique set ticked — then Create &
      Publish once. EXAM V5 read the publish answer as `Issuccess` only; exam-core isSuccess reads
      either spelling, and anything not literally true is not a success. */
-  function isShown(el) { return !!el && el.offsetParent !== null && getComputedStyle(el).visibility !== "hidden"; }
+  /* Shown on screen. Not offsetParent: a position:fixed element — a Bootstrap modal — has none even
+     while open; on ums-4 the routine modal was open and this said it was not (01 Dec 2026). */
+  function isShown(el) {
+    if (!el) return false;
+    const cs = getComputedStyle(el), r = el.getBoundingClientRect();
+    return cs.display !== "none" && cs.visibility !== "hidden" && r.width > 0 && r.height > 0;
+  }
   async function routine(msg) {
     try {
       if (!X.canWrite(location.origin)) return { ok: false, sent: false, why: "এই সার্ভারে লেখা চলে না: " + location.origin };

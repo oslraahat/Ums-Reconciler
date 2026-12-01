@@ -667,7 +667,52 @@ const multiTests = saqTests.then(async function () {
   check("a second Run while one runs is ignored", (function () { const s2 = runSim(); const a = s2.R.start({ p: vp("2"), dry: true, show: true, files: { mcq: file }, log: () => {}, result: () => {} }); const b = s2.R.start({ p: vp("2"), dry: true, show: true, files: { mcq: file }, log: () => {}, result: () => {} }); return s2.R.isRunning() && a && b; })());
 });
 
-multiTests.then(function () {
+/* ---- 14.107.0: what the first live run on ums-4 (01 Dec 2026) found ---- */
+const liveTests = multiTests.then(async function () {
+  const PAGE = read("menus/exam/exam-page.js");
+  /* 1. Submit's answer was never heard: ajaxComplete did not fire. hear() now hooks XHR and fetch. */
+  {
+    class FakeXHR {
+      constructor() { this.l = {}; this.status = 0; this.responseText = ""; this.responseType = ""; }
+      open(m, u) { this.u = u; }
+      addEventListener(t, f) { this.l[t] = f; }
+      send() { setTimeout(() => { this.status = 200; this.responseText = JSON.stringify({ IsSuccess: true, Message: "Exam created" }); this.responseURL = "https://ums-4.osl.team" + this.u; this.l.loadend && this.l.loadend(); }, 5); }
+    }
+    const fetched = [];
+    const root = { XMLHttpRequest: FakeXHR, fetch: async (u) => ({ url: "https://ums-4.osl.team" + u, status: 200, clone() { return { text: async () => JSON.stringify({ IsSuccess: true, from: "fetch" }) }; } }) };
+    root.UMSEXAM = E;
+    const doc = { querySelector: () => null, querySelectorAll: () => [] };
+    new Function("self", "document", "location", "getComputedStyle", PAGE)(root, doc, { origin: "https://ums-4.osl.team", pathname: "/" }, () => ({}));
+    check("hear() is installed on XHR and fetch, without jQuery", root.XMLHttpRequest.prototype.__umsHooked === true && root.fetch.__umsHooked === true && !root.jQuery);
+    /* reach hear() through a fresh copy that exposes it */
+    const r2 = { XMLHttpRequest: root.XMLHttpRequest, fetch: root.fetch, UMSEXAM: E, __umsExamHear: root.__umsExamHear };
+    new Function("self", "document", "location", "getComputedStyle", PAGE.replace("root.UMSEXAMPAGE = {", "root.UMSEXAMPAGE = { _hear: hear,"))(r2, doc, { origin: "https://ums-4.osl.team", pathname: "/" }, () => ({}));
+    const H = r2.UMSEXAMPAGE._hear;
+    const p1 = H(/\/Exam\/Exams\/CreateExam/i, 2000);
+    const x = new root.XMLHttpRequest(); x.open("POST", "/Exam/Exams/CreateExam"); x.send();
+    const got = await p1;
+    check("…a jQuery-less XHR answer to CreateExam is heard, JSON and all", got && got.status === 200 && E.isSuccess(got.json), J(got));
+    const p2 = H(/LoadSomething/i, 2000);
+    await root.fetch("/Exam/LoadSomething");
+    const got2 = await p2;
+    check("…and a fetch answer too", got2 && got2.json && got2.json.from === "fetch", J(got2));
+    const p3 = H(/NeverCalled/i, 50);
+    check("…and silence is null after the wait", (await p3) === null);
+  }
+  /* 2. The typeahead builds itself on the first input event and searches nothing until the text
+        changes. 3. Its menu stays hidden because building it takes focus away. */
+  const PE = PAGE.slice(PAGE.indexOf("async function pickExam("), PAGE.indexOf("async function importQuestions("));
+  check("typeahead: two events — all but the last character, then the whole name", /box\.value = name\.slice\(0, -1\)/.test(PE) && /box2\.value = name;/.test(PE) && PE.indexOf("name.slice(0, -1)") < PE.indexOf("box2.value = name"));
+  check("typeahead: the box is looked up again after the widget is built", /const box2 = q\("#ExamCode"\) \|\| box/.test(PE));
+  check("typeahead: suggestions from THIS box's own menu, hidden or not, picked by the exact [code] lead",
+    /b\.closest\("\.twitter-typeahead"\)/.test(PE) && !/offsetParent/.test(PE) && /txt\(el\)\.indexOf\(tag\) === 0/.test(PE));
+  check("typeahead: #ExamId must then equal the exam's id", /e\.value === String\(exam\.examId\)/.test(PE));
+  /* 4. The routine modal is position:fixed: offsetParent is null while it is open. */
+  const IS = PAGE.slice(PAGE.indexOf("function isShown("), PAGE.indexOf("async function routine("));
+  check("isShown: by display, visibility and size — not offsetParent", !/offsetParent/.test(IS) && /cs\.display !== "none"/.test(IS) && /r\.width > 0 && r\.height > 0/.test(IS));
+});
+
+liveTests.then(function () {
   console.log(fail ? "\n" + fail + " FAILED" : "\nসব ঠিক আছে");
   process.exit(fail ? 1 : 0);
 }, function (e) { console.log("FAIL  the docx tests threw: " + ((e && e.stack) || e)); process.exit(1); });
