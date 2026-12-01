@@ -1,0 +1,263 @@
+/* Exam Create — the steps that run INSIDE a UMS page (injected with exam-core.js by exam-run.js).
+ *
+ * Three steps, each answering { ok, why?, … } and never throwing:
+ *   fill(msg)     on /Exam/Exams/CreateExam — the cascade, the MCQ settings, the name. Sends nothing.
+ *   submit()      presses the form's own Submit once and reads UMS's answer. The ONLY step that writes.
+ *   find(msg)     on /Exam/Exams/ExamListForEdit — searches this run's name, picks the one row
+ *                 that carries it (exam-core pickCreatedExam). Read only.
+ *
+ * Selectors are EXAM V5's (qa.osl.team/PlaywrightScripts/Details/44), which runs against these
+ * pages today. Where EXAM V5 guessed — the first option when a name did not match — this refuses:
+ * every dropdown is picked by its text, exactly or by one unique partial match, and otherwise the
+ * step stops and lists what the page offered.
+ *
+ * Runs in the page's MAIN world so the page's own jQuery handlers see every change, and so submit()
+ * can hear the form's AJAX answer. 14.99.0 covers the MCQ section only. */
+(function (root) {
+  "use strict";
+  const X = root.UMSEXAM;
+  const sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+  const q = function (sel) { return document.querySelector(sel); };
+  const txt = function (el) { return String((el && el.textContent) || "").replace(/\s+/g, " ").trim(); };
+
+  async function waitFor(fn, ms) {
+    const end = Date.now() + (ms || 10000);
+    for (;;) {
+      let v = null;
+      try { v = fn(); } catch (e) { v = null; }
+      if (v) return v;
+      if (Date.now() > end) return null;
+      await sleep(120);
+    }
+  }
+  function fire(el, types) {
+    types.forEach(function (t) { el.dispatchEvent(new Event(t, { bubbles: true })); });
+  }
+  /* A text box: unlocked, set, and announced the way typing would be. */
+  function setText(el, v) {
+    el.removeAttribute("disabled"); el.removeAttribute("readonly");
+    el.value = String(v);
+    fire(el, ["input", "keyup", "change", "blur"]);
+  }
+  function setChecked(el, want) {
+    if (!el) return false;
+    el.removeAttribute("disabled");
+    if (!!el.checked !== !!want) el.click();
+    if (!!el.checked !== !!want) { el.checked = !!want; fire(el, ["change"]); }
+    return true;
+  }
+  function realOptions(sel) {
+    return [].filter.call(sel.options, function (o) { return o.value !== "" && o.value !== "0"; })
+      .map(function (o) { return { value: o.value, text: txt(o) }; });
+  }
+  /* An option by its text: exact (case-blind), else the ONE option that contains it. */
+  function optionByText(sel, wanted) {
+    const w = String(wanted).trim().toLowerCase(), opts = realOptions(sel);
+    const exact = opts.filter(function (o) { return o.text.toLowerCase() === w; });
+    if (exact.length === 1) return { ok: true, option: exact[0] };
+    const part = opts.filter(function (o) { return o.text.toLowerCase().indexOf(w) >= 0; });
+    if (exact.length === 0 && part.length === 1) return { ok: true, option: part[0] };
+    return { ok: false, many: exact.length > 1 || part.length > 1, list: opts.map(function (o) { return o.text; }) };
+  }
+  function selectValue(sel, value) {
+    sel.removeAttribute("disabled");
+    sel.value = value;
+    fire(sel, ["change"]);
+    if (root.jQuery) { try { root.jQuery(sel).trigger("change"); } catch (e) {} }
+  }
+  /* Wait for the dropdown to offer the wanted text (the page loads it after the one above changes),
+     then pick it. */
+  async function pickCascade(selector, wanted, label) {
+    const sel = await waitFor(function () { return q(selector); }, 10000);
+    if (!sel) return { ok: false, why: label + " dropdown (" + selector + ") পাতায় নেই" };
+    const got = await waitFor(function () { const r = optionByText(sel, wanted); return r.ok ? r : null; }, 15000);
+    if (!got) {
+      const r = optionByText(sel, wanted);
+      return { ok: false, why: label + " \"" + wanted + "\" " + (r.many ? "একাধিক option-এর সাথে মেলে" : "পাওয়া যায়নি") + "। আছে: " + (r.list.join(" | ").slice(0, 400) || "(খালি)") };
+    }
+    selectValue(sel, got.option.value);
+    await sleep(600);
+    return { ok: true, picked: got.option.text };
+  }
+
+  /* The page's client-side complaints, field by field (EXAM V5 [3]). */
+  function clientErrors() {
+    const out = [];
+    [].forEach.call(document.querySelectorAll(".notZero, .errmsg, .enmsg, .snmsg, .mfmmsg, .ecmsg, .mcqMaxSubVal, .saqMaxSubVal, .onlineWrittenMaxSubVal, .qfqtmsg, .invalidPassMark, .text-danger, .field-validation-error"), function (d) {
+      const t = txt(d); if (!t || d.offsetParent === null) return;
+      const box = d.parentElement && d.parentElement.querySelector("input, select");
+      out.push((box ? (box.id || box.name || "?") : "?") + ": " + t);
+    });
+    [].forEach.call(document.querySelectorAll('input[style*="border-color: red"], select[style*="border-color: red"]'), function (b) {
+      out.push((b.id || b.name || "?") + "=\"" + b.value + "\": লাল দাগ");
+    });
+    return out;
+  }
+
+  /* ───────── fill: CreateExam, MCQ ───────── */
+  async function fill(msg) {
+    try {
+      const p = msg.p, name = msg.name, log = [];
+      if (!X.canWrite(location.origin)) return { ok: false, why: "এই সার্ভারে লেখা চলে না: " + location.origin };
+      if (!/\/Exam\/Exams\/CreateExam/i.test(location.pathname)) return { ok: false, why: "Create Exam পাতা না: " + location.pathname };
+      if (!p.flags.isMcq || p.flags.isWritten || p.flags.isSaq) return { ok: false, why: "এই version শুধু MCQ exam বানায়" };
+
+      // 1. where the exam lives
+      const casc = [["#OrganizationId", p.cascade.org, "Organization"], ["#ProgramId", p.cascade.program, "Program"],
+        ["#SessionId", p.cascade.session, "Session"], [q("#course") ? "#course" : "#CourseId", p.cascade.course, "Course"]];
+      for (let i = 0; i < casc.length; i++) {
+        const r = await pickCascade(casc[i][0], casc[i][1], casc[i][2]);
+        if (!r.ok) return r;
+        log.push(casc[i][2] + ": " + r.picked);
+      }
+
+      // 2. exam types: MCQ on, the rest off
+      await waitFor(function () { const c = q("#mcqExamType"); return c && !c.disabled ? c : null; }, 10000);
+      const types = { "#mcqExamType": true, "#onlineWrittenExamType": false, "#saqExamType": false, "#writtenExamType": false };
+      for (const s in types) { const el = q(s); if (el) { setChecked(el, types[s]); await sleep(250); } }
+      if (!q("#mcqExamType") || !q("#mcqExamType").checked) return { ok: false, why: "MCQ exam type টিক দেওয়া গেল না" };
+      setChecked(q("#acceptPartialAnswer"), true);
+
+      // 3. versions
+      const bn = p.version !== "english", en = p.version !== "bangla";
+      if (!setChecked(q("#isBanglaVersion"), bn) || !setChecked(q("#isEnglishVersion"), en)) return { ok: false, why: "Bangla/English version-এর ঘর পাতায় নেই" };
+      log.push("Version: " + (bn ? "Bangla " : "") + (en ? "English" : ""));
+
+      // 4. platform, template, switches
+      const plat = q("#examPlatform");
+      if (!plat) return { ok: false, why: "Exam Platform (#examPlatform) পাতায় নেই" };
+      const platWant = p.flags.isPractice ? "Practice Exam" : "Live Exam";
+      const pr = optionByText(plat, platWant);
+      if (!pr.ok) return { ok: false, why: "Exam Platform \"" + platWant + "\" পাওয়া যায়নি। আছে: " + pr.list.join(" | ") };
+      selectValue(plat, pr.option.value); await sleep(400);
+      log.push("Platform: " + pr.option.text);
+      const tmpl = q("#instructionTemplate");
+      if (tmpl && tmpl.offsetParent !== null) {
+        const tr = optionByText(tmpl, "HSC Standard Written + MCQ");
+        const pick = tr.ok ? tr.option : realOptions(tmpl)[0];
+        if (pick) { selectValue(tmpl, pick.value); log.push("Instruction template: " + pick.text + (tr.ok ? "" : " (HSC Standard Written + MCQ নেই, প্রথমটা নেওয়া হলো)")); }
+      }
+      if (q("#isMarksCalculation")) setChecked(q("#isMarksCalculation"), true);
+      const word = q("#importFromWord");
+      if (word && word.offsetParent !== null) setChecked(word, true);
+
+      // 5. MCQ
+      const ans = q("#AnswerOptionId");
+      if (ans) { const ar = optionByText(ans, "4"); if (ar.ok) selectValue(ans, ar.option.value); }
+      if (q("#mcqFullMarks")) setText(q("#mcqFullMarks"), p.mcq.fullMarks);
+      if (!p.mcq.multi) {
+        setChecked(q("#singleMcqSubType"), true);
+        const sub = await waitFor(function () { const s = q("#mcqSubject"); return s && realOptions(s).length ? s : null; }, 15000);
+        if (!sub) return { ok: false, why: "MCQ Subject-এর তালিকা আসেনি (#mcqSubject)" };
+        const m = X.matchSubject(realOptions(sub), p.mcq.subject);
+        if (!m.ok) return { ok: false, why: "MCQ " + m.why };
+        selectValue(sub, m.option.value); await sleep(300);
+        log.push("Subject: " + m.option.text);
+        const boxes = [["#mcqTotalQuestions", p.mcq.totalQuestions], ["#mcqMarksPerQuestion", p.mcq.marksPerQuestion], ["#mcqNegativeMark", p.mcq.negativeField]];
+        for (let i = 0; i < boxes.length; i++) { const el = q(boxes[i][0]); if (!el) return { ok: false, why: boxes[i][0] + " পাতায় নেই" }; setText(el, boxes[i][1]); }
+      } else {
+        await waitFor(function () { return q("#mcqSubject"); }, 15000);
+        setChecked(q("#multipleMcqSubType"), true);
+        if (!(await waitFor(function () { return q("#mcqSubject0"); }, 15000))) return { ok: false, why: "Multiple subject-এর সারি আসেনি (#mcqSubject0)" };
+        await sleep(300);
+        const rows = document.querySelectorAll('select[name="mcqSubject"]').length;
+        if (p.mcq.plan.length > rows) return { ok: false, why: p.mcq.plan.length + "টা subject দেওয়া, কিন্তু এই course-এ " + rows + "টা সারি" };
+        const opts = realOptions(q("#mcqSubject0"));
+        for (let i = 0; i < p.mcq.plan.length; i++) {
+          const s = p.mcq.plan[i];
+          const m = X.matchSubject(opts, s.name);
+          if (!m.ok) return { ok: false, why: "MCQ সারি " + (i + 1) + ": " + m.why };
+          selectValue(q("#mcqSubject" + i), m.option.value); await sleep(200);
+          setText(q("#mcqQuestionTo" + i), s.to);
+          setText(q("#mcqMarksPerQuestion" + i), p.mcq.marksPerQuestion);
+          setText(q("#mcqNegativeMark" + i), p.mcq.negativeField);
+          setChecked(q("#mcqCompulsory_" + i), !!s.compulsory);
+          await sleep(150);
+        }
+        for (let i = 0; i < p.mcq.plan.length; i++) {
+          const s = p.mcq.plan[i];
+          const f = q("#mcqQuestionFrom" + i), tt = q("#mcqQuestionTo" + i), tot = q("#mcqTotalQuestions" + i);
+          if (!f || !tt || !tot || Number(f.value) !== s.from || Number(tt.value) !== s.to || Number(tot.value) !== s.count) {
+            return { ok: false, why: "MCQ সারি " + (i + 1) + " (" + s.name + ") দেখাচ্ছে " + (f && f.value) + "–" + (tt && tt.value) + " মোট " + (tot && tot.value) + ", হওয়ার কথা " + s.from + "–" + s.to + " মোট " + s.count };
+          }
+        }
+        if (q("#mcqMaxSubCount")) setText(q("#mcqMaxSubCount"), p.mcq.maxSubjects);
+        log.push("Subjects: " + p.mcq.plan.map(function (s) { return s.name + " " + s.from + "-" + s.to; }).join(", "));
+      }
+
+      // 6. duration, sets, name
+      const d = X.splitDuration(p.durationMinutes);
+      const rest = [["#totalUniqueSet", "1"], ["#durationHour", d.h], ["#durationMinute", d.m], ["#targetPage", "01"], ["#noofexam", "1"], ["#examName", name], ["#shortName", name]];
+      for (let i = 0; i < rest.length; i++) { const el = q(rest[i][0]); if (el) setText(el, rest[i][1]); else if (/examName|durationMinute/.test(rest[i][0])) return { ok: false, why: rest[i][0] + " পাতায় নেই" }; }
+      log.push("Name: " + name + " · " + d.h + "h " + d.m + "m · full " + p.mcq.fullMarks);
+
+      await sleep(300);
+      const errs = clientErrors();
+      return { ok: true, log: log, warnings: errs };
+    } catch (e) { return { ok: false, why: "পাতায় fill করতে গিয়ে সমস্যা: " + (e && e.message || e) }; }
+  }
+
+  /* Listen for one AJAX answer whose address matches, from jQuery or plain XHR/fetch. */
+  function hear(re, ms) {
+    return new Promise(function (resolve) {
+      let done = false;
+      const fin = function (v) { if (done) return; done = true; clearTimeout(t); try { if (root.jQuery) root.jQuery(document).off("ajaxComplete", jq); } catch (e) {} resolve(v); };
+      const t = setTimeout(function () { fin(null); }, ms);
+      const jq = function (ev, xhr, settings) {
+        if (!settings || !re.test(settings.url || "")) return;
+        let j = null; try { j = xhr.responseJSON || JSON.parse(xhr.responseText); } catch (e) {}
+        fin({ status: xhr.status, json: j, text: String(xhr.responseText || "").slice(0, 300) });
+      };
+      if (root.jQuery) root.jQuery(document).on("ajaxComplete", jq);
+    });
+  }
+
+  /* ───────── submit: the one write ───────── */
+  async function submit() {
+    try {
+      if (!X.canWrite(location.origin)) return { ok: false, sent: false, why: "এই সার্ভারে লেখা চলে না: " + location.origin };
+      const btn = q("#submit");
+      if (!btn) return { ok: false, sent: false, why: "Submit বাটন (#submit) পাতায় নেই" };
+      if (!root.jQuery) return { ok: false, sent: false, why: "পাতার jQuery নেই — UMS-এর উত্তর শোনা যাবে না, তাই Submit চাপা হয়নি" };
+      const heard = hear(/\/Exam\/Exams\/CreateExam/i, 25000);
+      btn.click();
+      const r = await heard;
+      if (!r) {
+        const errs = clientErrors();
+        return { ok: false, sent: errs.length ? false : null, why: errs.length ? "UMS form আপত্তি করেছে: " + errs.join(" | ") : "২৫ সেকেন্ডে UMS কোনো উত্তর দেয়নি — exam তৈরি হয়েছে কিনা exam list-এ দেখো" };
+      }
+      if (X.isSuccess(r.json)) return { ok: true, sent: true, message: (r.json && (r.json.Message || r.json.message)) || "" };
+      return { ok: false, sent: true, why: "UMS: " + ((r.json && (r.json.Message || r.json.message)) || ("HTTP " + r.status + " " + r.text)) };
+    } catch (e) { return { ok: false, sent: null, why: "Submit-এ সমস্যা: " + (e && e.message || e) }; }
+  }
+
+  /* ───────── find: ExamListForEdit ───────── */
+  async function find(msg) {
+    try {
+      const p = msg.p;
+      if (!/\/Exam\/Exams\/ExamListForEdit/i.test(location.pathname)) return { ok: false, why: "Exam list পাতা না: " + location.pathname };
+      const casc = [["#Organization", p.cascade.org, "Organization"], ["#Program", p.cascade.program, "Program"],
+        ["#Session", p.cascade.session, "Session"], ["#Course", p.cascade.course, "Course"]];
+      for (let i = 0; i < casc.length; i++) {
+        if (!q(casc[i][0])) continue;
+        const r = await pickCascade(casc[i][0], casc[i][1], casc[i][2]);
+        if (!r.ok) return r;
+      }
+      const nameBox = q("#Name"), btn = q("#search");
+      if (!nameBox || !btn) return { ok: false, why: "Exam list-এর Name বা Search পাতায় নেই" };
+      if (!root.jQuery) return { ok: false, why: "পাতার jQuery নেই" };
+      setText(nameBox, msg.name);
+      const heard = hear(/ExamListForEditResult/i, 15000);
+      btn.click();
+      const r = await heard;
+      if (!r || !r.json) return { ok: false, why: "Exam list কোনো উত্তর দেয়নি" };
+      const rows = (r.json.data || []).map(function (row) {
+        return { examName: row[5], examCode: String(row[6] == null ? "" : row[6]).trim(), examId: String(row[7] == null ? "" : row[7]).trim() };
+      });
+      const pick = X.pickCreatedExam(rows, msg.name);
+      return pick.ok ? { ok: true, exam: pick.exam, rows: rows.length } : { ok: false, why: pick.why, rows: rows.length };
+    } catch (e) { return { ok: false, why: "Exam খুঁজতে গিয়ে সমস্যা: " + (e && e.message || e) }; }
+  }
+
+  root.UMSEXAMPAGE = { fill: fill, submit: submit, find: find, optionByText: optionByText };
+})(self);

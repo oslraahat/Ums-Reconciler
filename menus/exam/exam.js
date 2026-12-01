@@ -1,13 +1,14 @@
 /* Exam Create (exam*) menu — the form, and a preview of the exam it would build.
  * Loads before app.js; resolves the shared core helpers lazily through self.APP at call time.
  *
- * 14.98.0 is the form only: every value is checked by menus/exam/exam-core.js validate() as it is
- * typed, and the preview says what would be created — on which servers, under which name, with
- * which subjects, marks and routine window. Nothing is opened and nothing is sent; the run itself
- * comes in the next versions. The form is remembered in chrome.storage.local (this browser only).
+ * Every value is checked by menus/exam/exam-core.js validate() as it is typed, and the preview says
+ * what would be created — on which servers, under which name, with which subjects, marks and
+ * routine window. The form is remembered in chrome.storage.local (this browser only).
  *
- * When the run arrives it will WRITE to UMS (an exam, its questions, permissions and a published
- * routine), on ums.osl.team / ums-N.osl.team only (exam-core.js canWrite). */
+ * Run (14.99.0: MCQ exams) hands the checked exam to exam-run.js. It WRITES to UMS, on
+ * ums.osl.team / ums-N.osl.team only (exam-core.js canWrite). The dry run is on whenever the page
+ * opens; with it off, Run turns red, a warning shows, and Run asks once more before anything is
+ * sent. */
 (function () {
   "use strict";
   var A = self.APP || (self.APP = {});
@@ -122,8 +123,74 @@
     fillForm(null); paintSections(); save(); render();
   }
 
+  // ---------- the run (14.99.0: MCQ) ----------
+  let showMode = true, rows = [];
+  function dry() { const c = $("exDry"); return !c || c.checked; }
+  function paintRun() {
+    const d = dry(), running = !!(A.examRun && A.examRun.isRunning());
+    const run = $("exRun"), sw = $("exDrySw"), live = $("exLive");
+    if (sw) sw.classList.toggle("on", d);
+    if (run) {
+      run.textContent = t(d ? "ex_run_dry" : "ex_run_live");
+      run.classList.toggle("ok", d); run.classList.toggle("exdanger", !d);
+      run.disabled = running;
+    }
+    if (live) live.style.display = d ? "none" : "";
+    if ($("exStop")) $("exStop").disabled = !running;
+    if ($("exShow")) $("exShow").classList.toggle("on", showMode);
+    if ($("exHeadless")) $("exHeadless").classList.toggle("on", !showMode);
+  }
+  function status(text) { const s = $("exStatus"); if (s) s.textContent = text || ""; }
+  function logLine(kind, text) {
+    const box = $("exLog"); if (!box) return;
+    const div = document.createElement("div");
+    div.className = kind || "";
+    const now = new Date();
+    div.textContent = String(now.getHours()).padStart(2, "0") + ":" + String(now.getMinutes()).padStart(2, "0") + ":" + String(now.getSeconds()).padStart(2, "0") + "  " + text;
+    box.appendChild(div); box.scrollTop = box.scrollHeight;
+  }
+  function paintResults() {
+    const box = $("exResult"); if (!box) return;
+    if (!rows.length) { box.innerHTML = ""; return; }
+    const cls = { done: "ok", dry: "info", fail: "no", unsure: "warn", stop: "mut" };
+    let h = '<table class="extbl"><thead><tr><th>' + esc(t("ex_r_server")) + "</th><th>" + esc(t("ex_r_status")) + "</th><th>" + esc(t("ex_r_detail")) + "</th></tr></thead><tbody>";
+    rows.forEach(function (r) {
+      h += "<tr><td><code>" + esc(r.base) + "</code></td><td class=\"" + (cls[r.status] || "") + "\"><b>" + esc(t("ex_r_" + r.status)) + "</b></td><td>" + esc(r.why) + "</td></tr>";
+    });
+    box.innerHTML = h + "</tbody></table>";
+  }
+  async function runClick() {
+    if (A.examRun.isRunning()) return;
+    const res = X().validate(X().rawFromForm(readForm()));
+    render();
+    if (!res.ok) { status(t("ex_run_fix")); return; }
+    if (res.p.mode !== "mcq") { status(t("ex_run_mcq_only")); return; }
+    const d = dry();
+    if (!d) {
+      const list = res.p.servers.map(function (s) { return s.base; }).join(", ");
+      if (!confirm(t("ex_confirm").replace("{servers}", lit(list)))) { status(t("ex_run_cancelled")); return; }
+    }
+    rows = []; paintResults();
+    const box = $("exLog"); if (box) box.innerHTML = "";
+    status(t(d ? "ex_running_dry" : "ex_running_live"));
+    const started = A.examRun.start({
+      p: res.p, dry: d, show: showMode, log: logLine,
+      result: function (r) { rows.push(r); paintResults(); }
+    });
+    paintRun();
+    await started;
+    paintRun();
+    const n = function (s) { return rows.filter(function (r) { return r.status === s; }).length; };
+    status(t("ex_run_end").replace("{done}", lit(n("done"))).replace("{dry}", lit(n("dry"))).replace("{fail}", lit(n("fail") + n("unsure"))));
+  }
+
   // ---------- wiring ----------
   function wire() {
+    if ($("exDry")) $("exDry").addEventListener("change", paintRun);
+    if ($("exShow")) $("exShow").addEventListener("click", function () { showMode = true; paintRun(); try { chrome.storage.local.set({ examShow: true }); } catch (e) {} });
+    if ($("exHeadless")) $("exHeadless").addEventListener("click", function () { showMode = false; paintRun(); try { chrome.storage.local.set({ examShow: false }); } catch (e) {} });
+    if ($("exRun")) $("exRun").addEventListener("click", runClick);
+    if ($("exStop")) $("exStop").addEventListener("click", function () { if (A.examRun) A.examRun.stop(); status(t("ex_stopping")); });
     X().FIELDS.forEach(function (f) {
       const el = $(f.id); if (!el) return;
       el.addEventListener("input", onInput);
@@ -137,12 +204,14 @@
     if (loaded) { render(); return; }
     loaded = true;
     wire();
-    const done = function (v) { fillForm(v); paintSections(); render(); };
-    try { chrome.storage.local.get([STORE_KEY], function (o) { done(o && o[STORE_KEY]); }); }
+    /* The dry run is ON every time the page opens — never remembered as off. */
+    if ($("exDry")) $("exDry").checked = true;
+    const done = function (v, show) { fillForm(v); if (show === false) showMode = false; paintSections(); paintRun(); render(); };
+    try { chrome.storage.local.get([STORE_KEY, "examShow"], function (o) { done(o && o[STORE_KEY], o && o.examShow); }); }
     catch (e) { done(null); }
   }
-  /* The preview is written by JS, so a language switch repaints it here. */
-  function relang() { if (loaded) render(); }
+  /* The preview and the results are written by JS, so a language switch repaints them here. */
+  function relang() { if (loaded) { render(); paintRun(); paintResults(); } }
 
   A.exam = { onShow: onShow, relang: relang, lastCheck: function () { return last; } };
 })();

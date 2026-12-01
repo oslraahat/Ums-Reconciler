@@ -210,7 +210,8 @@ const APPJS = read("app.js");
   const ids = E.FIELDS.map((f) => f.id);
   check("every form field is in app.html", ids.every((id) => new RegExp('id="' + id + '"').test(HTML)), ids.filter((id) => !new RegExp('id="' + id + '"').test(HTML)).join(","));
   const sec = HTML.slice(HTML.indexOf('<section id="pgExam"'), HTML.indexOf("</section>", HTML.indexOf('<section id="pgExam"')));
-  const inPage = (sec.match(/<(?:input|select|textarea)[^>]*\sid="([^"]+)"/g) || []).map((m) => m.match(/id="([^"]+)"/)[1]);
+  const RUN_CONTROLS = ["exDry"];   // the run's own switch, not an exam parameter
+  const inPage = (sec.match(/<(?:input|select|textarea)[^>]*\sid="([^"]+)"/g) || []).map((m) => m.match(/id="([^"]+)"/)[1]).filter((id) => RUN_CONTROLS.indexOf(id) < 0);
   check("every input on the page is a known field (none is read by nobody)", inPage.length === ids.length && inPage.every((id) => ids.indexOf(id) >= 0), J(inPage.filter((id) => ids.indexOf(id) < 0)));
   check("every field fills a different parameter", new Set(E.FIELDS.map((f) => f.key)).size === E.FIELDS.length);
   check("no password field on the page", !/type="password"|password/i.test(sec));
@@ -246,8 +247,57 @@ const APPJS = read("app.js");
   const war = (M.web_accessible_resources || [])[0] || { resources: [] };
   check("manifest lists both scripts", war.resources.indexOf("menus/exam/exam-core.js") >= 0 && war.resources.indexOf("menus/exam/exam.js") >= 0);
   const ui = read("menus/exam/exam.js");
-  check("14.98.0 sends nothing: no fetch, no tab, no injection, no message to background",
+  check("the form page itself sends nothing: no fetch, no tab, no injection — the run is exam-run.js",
     !/\bfetch\(|XMLHttpRequest|chrome\.(tabs|scripting|runtime)/.test(ui));
+  check("exam-run.js loads after the core and before exam.js",
+    HTML.indexOf('src="menus/exam/exam-run.js"') > HTML.indexOf('src="menus/exam/exam-core.js"') &&
+    HTML.indexOf('src="menus/exam/exam.js"') > HTML.indexOf('src="menus/exam/exam-run.js"') &&
+    war.resources.indexOf("menus/exam/exam-run.js") >= 0);
+}
+
+/* ---- 14.99.0: the run cannot write where, or when, it should not ---- */
+{
+  const RUN = read("menus/exam/exam-run.js"), PAGE = read("menus/exam/exam-page.js"), UI = read("menus/exam/exam.js");
+  const body = (src, fn) => { const a = src.indexOf("async function " + fn + "("); let d = 0, i = src.indexOf("{", a); const s = i; for (; i < src.length; i++) { if (src[i] === "{") d++; else if (src[i] === "}" && !--d) break; } return src.slice(s, i + 1); };
+
+  /* Submit: one place in the page, one call in the run, after the dry-run return. */
+  const clicks = (PAGE.match(/\.click\(\)/g) || []).length;
+  check("the page presses #submit in exactly one place", (PAGE.match(/q\("#submit"\)/g) || []).length === 1, (PAGE.match(/q\("#submit"\)/g) || []).length);
+  check("fill() never touches #submit or #search", !/#submit|#search/.test(body(PAGE, "fill")));
+  const start = body(RUN, "start");
+  check("the run asks for submit exactly once", (start.match(/"submit"/g) || []).length === 1);
+  const iDry = start.indexOf("if (opts.dry)"), iSub = start.indexOf('"submit"'), iFill = start.indexOf('"fill"');
+  check("…only after fill and after the dry run has returned", iFill > 0 && iDry > iFill && iSub > iDry && /if \(opts\.dry\) \{[\s\S]*?continue;/.test(start.slice(iDry, iSub)));
+  check("…and never inside a retry loop (no while / second for around it)", !/while\s*\(/.test(start));
+  check("the server is checked before the tab is moved", start.indexOf("canWrite(base)") > 0 && start.indexOf("canWrite(base)") < start.indexOf("ensureTab("));
+  check("the page checks the server again before Submit", /canWrite\(location\.origin\)/.test(body(PAGE, "submit")));
+  check("the page refuses to Submit when it cannot hear UMS's answer", /if \(!root\.jQuery\) return \{ ok: false, sent: false/.test(body(PAGE, "submit")));
+  check("only Create Exam and the exam list are opened", (RUN.match(/"\/Exam\/Exams\/[A-Za-z]+"/g) || []).sort().join() === ['"/Exam/Exams/CreateExam"', '"/Exam/Exams/ExamListForEdit"'].join());
+  check("only exam-core and exam-page are injected", /const FILES = \["menus\/exam\/exam-core\.js", "menus\/exam\/exam-page\.js"\]/.test(RUN));
+  check("no answer from UMS is 'unsure', not 'failed' and not 'created'", /sent: errs\.length \? false : null/.test(PAGE) && /s\.sent === null \? "unsure"/.test(RUN));
+  check("the exam is found by this run's name (pickCreatedExam), not row 0", /pickCreatedExam\(rows, msg\.name\)/.test(PAGE) && !/rows\[0\]|exams\[0\]/.test(PAGE));
+  check("subjects go through matchSubject — no first-option fallback", (PAGE.match(/X\.matchSubject\(/g) || []).length >= 2 && !/opts\[1\]|subjectOpts\[1\]/.test(PAGE));
+  check("no password is read or typed", !/password/i.test(RUN + PAGE + UI));
+
+  /* The UI: dry run on at open, never remembered off; a live run asks first. */
+  check("the dry-run switch is checked in the markup", /<input type="checkbox" id="exDry" checked>/.test(HTML));
+  check("…and set on again every time the page opens", /\$\("exDry"\)\.checked = true/.test(UI));
+  check("…and never saved", !/exDry[^;]*storage|storage[^;]*exDry/.test(UI) && E.FIELDS.every((f) => f.id !== "exDry"));
+  check("a live run asks confirm() first", /if \(!d\) \{[\s\S]*?confirm\(/.test(body(UI, "runClick")));
+  check("only MCQ is run in 14.99.0", /res\.p\.mode !== "mcq"/.test(UI) && /এই version শুধু MCQ/.test(PAGE));
+  check("clicks in the page are counted (submit, search, checkboxes)", clicks >= 3);
+}
+
+/* ---- 14.99.0: optionByText, run for real ---- */
+{
+  const g2 = { UMSEXAM: E };
+  new Function("self", read("menus/exam/exam-page.js"))(g2);
+  const P = g2.UMSEXAMPAGE;
+  const sel = (texts) => ({ options: texts.map((t, i) => ({ value: t === "Select" ? "" : String(i + 1), textContent: t })) });
+  check("exact text wins", P.optionByText(sel(["Select", "Engineering Admission", "Engineering Admission (Online)"]), "Engineering Admission").option.value === "2");
+  check("one partial match is taken", P.optionByText(sel(["Select", "UDVASH", "UNMESH"]), "udv").ok);
+  check("two partial matches are refused", !P.optionByText(sel(["Select", "Engineering Full Course", "Engineering Full Course (Online)"]), "Full Course").ok);
+  check("no match is refused, with the list", (function () { const r = P.optionByText(sel(["Select", "2024", "2025"]), "2026"); return !r.ok && r.list.join() === "2024,2025"; })());
 }
 
 /* ---- 14.98.0: the page, run against a stand-in DOM ---- */

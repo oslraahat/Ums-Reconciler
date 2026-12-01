@@ -732,6 +732,9 @@
   #pgExam .exmsg ul{margin:6px 0 0;padding-left:18px}
   #pgExam .exmsg.no{border:1px solid var(--no);background:rgba(255,107,125,.06)}
   #pgExam .exmsg.warn{border:1px solid var(--warn);background:rgba(255,180,84,.06)}
+  #pgExam .exlog{font:12px/1.55 ui-monospace,Consolas,monospace;max-height:46vh;overflow:auto;margin-top:8px;white-space:pre-wrap;overflow-wrap:anywhere}
+  #pgExam .exlog:empty{display:none}
+  #pgExam .btn.exdanger{background:linear-gradient(90deg,#d6334f,#ff6b7d);color:#fff}
 </style>
 </head>
 <body>
@@ -1191,11 +1194,31 @@
             <button class="btn g" id="exReset" data-i18n="ex_reset"></button>
             <button class="btn ok" id="exCheck" data-i18n="ex_check"></button>
           </div>
+          <!-- the run (14.99.0: MCQ). The dry run is on whenever the page opens; turning it off turns
+               Run red, puts a warning under it, and Run asks once more before anything is sent. -->
+          <div class="row-actions" style="margin-top:12px;align-items:center;gap:10px;flex-wrap:wrap">
+            <label class="srvsw on" id="exDrySw"><input type="checkbox" id="exDry" checked><i class="tg"></i><span data-i18n="ex_dry"></span></label>
+            <div class="seg segeq" style="height:var(--ctl-h)" data-title="ex_mode_t" title="">
+              <button type="button" id="exShow" class="on" data-i18n="ex_show"></button>
+              <button type="button" id="exHeadless" data-i18n="ex_headless"></button>
+            </div>
+            <span style="flex:1;min-width:8px"></span>
+            <button class="btn ok" id="exRun" data-i18n="ex_run_dry"></button>
+            <button class="btn g" id="exStop" disabled data-i18n="ex_stop"></button>
+          </div>
+          <div class="exmsg no" id="exLive" style="display:none" data-i18n="ex_live"></div>
+          <span class="hint" id="exStatus" style="display:block;margin:8px 0 0"></span>
         </div>
 
         <div class="card">
           <div class="ch"><h2 data-i18n="ex_preview_h"></h2><span class="badge" id="exState" style="margin-left:auto"></span></div>
           <div id="exPreview"></div>
+        </div>
+
+        <div class="card">
+          <div class="ch"><h2 data-i18n="ex_log_h"></h2></div>
+          <div id="exResult"></div>
+          <div class="exlog" id="exLog"></div>
         </div>
       </div>
     </section>
@@ -1275,6 +1298,7 @@
   <script src="menus/cc/cc-core.js"></script>
   <script src="menus/cc/cc.js"></script>
   <script src="menus/exam/exam-core.js"></script>
+  <script src="menus/exam/exam-run.js"></script>
   <script src="menus/exam/exam.js"></script>
   <script src="app.js"></script>
 </body>
