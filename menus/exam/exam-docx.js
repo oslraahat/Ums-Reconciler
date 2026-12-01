@@ -167,7 +167,7 @@
   }
   /* The English column of rows `from`..`to` (0-based) emptied in every question table.
      MCQ: rows 1–6 (question, options, explanation). Online Written: rows 2–3 (question, answer). */
-  const STRIP = { mcq: [1, 6], ow: [2, 3] };
+  const STRIP = { mcq: [1, 6], ow: [2, 3], saq: [2, 3] };
   function stripEnglishXml(xml, kind) {
     const span = STRIP[kind || "mcq"];
     const ts = tables(xml);
@@ -177,7 +177,7 @@
       const tbl = xml.slice(t.start, t.end), n = rowsOf(tbl).length;
       out += mapRows(tbl, function (tr, r) {
         if (r < span[0] || r > span[1]) return tr;
-        if (kind !== "ow" && r >= n - 1) return tr;   // MCQ: never the answer row
+        if ((kind || "mcq") === "mcq" && r >= n - 1) return tr;   // MCQ: never the answer row
         return mapCells(tr, function (tc, c) { return c === 1 ? emptyCell(tc) : tc; });
       });
       at = t.end;
@@ -193,39 +193,44 @@
   }
   function stripEnglish(bytes, kind) { return rewriteDoc(bytes, function (x) { return stripEnglishXml(x, kind); }); }
 
-  /* ───────── Online Written ─────────
-     One table per question, 4 rows: [blank | subject] · [serial | marks] · [question, Bangla |
-     English] · [answer, Bangla | English]. For a multiple-subject exam the generator writes (last
-     range end) questions for EVERY subject; fitOw keeps the first `count` of each subject in plan
-     order. Either way it rewrites every serial (from..to) and every question's marks to the exam's
-     exact marks per question — EXAM V5 asked the generator for a rounded mark and left it. */
-  function owPlan(p) {
+  /* ───────── written sections: Online Written ("ow") and SAQ ("saq") ─────────
+     One table per question, 4 rows: [subject (OW: blank | code, SAQ: code | code)] · [serial |
+     marks] · [question, Bangla | English] · [answer, Bangla | English]. For a multiple-subject OW
+     exam the generator writes (last range end) questions for EVERY subject; fitWritten keeps the
+     first `count` of each subject in plan order. Either way it rewrites every serial (from..to) and
+     every question's marks to the exam's exact marks per question — EXAM V5 asked the generator
+     for a rounded mark and left it. */
+  const WLABEL = { ow: "Online Written", saq: "SAQ" };
+  function writtenPlan(p, kind) {
+    if (kind === "saq") return [{ code: p.saq.code, from: 1, to: p.saq.totalQuestions, count: p.saq.totalQuestions, perQuestion: p.saq.perQuestion }];
     const o = p.ow;
     return o.multi ? o.plan.map(function (s) { return { code: s.code, from: s.from, to: s.to, count: s.count, perQuestion: s.perQuestion }; })
       : [{ code: o.code, from: 1, to: o.totalQuestions, count: o.totalQuestions, perQuestion: o.perQuestion }];
   }
-  function owCode(tbl) {
+  function writtenFull(p, kind) { return kind === "saq" ? p.saq.fullMarks : p.ow.fullMarks; }
+  function qCode(tbl) {
     const r = rowsOf(tbl)[0];
     return r ? (cellsOf(r).map(cellText).filter(Boolean)[0] || "") : "";
   }
-  function fitOwXml(xml, plan) {
+  function fitWrittenXml(xml, plan, label) {
+    const L = label || "Online Written";
     const ts = tables(xml);
-    if (!ts.length) throw new Error("Online Written file-এ কোনো প্রশ্নের table নেই");
+    if (!ts.length) throw new Error(L + " file-এ কোনো প্রশ্নের table নেই");
     const head = xml.slice(0, ts[0].start), tail = xml.slice(ts[ts.length - 1].end);
     const sep = ts.length > 1 ? xml.slice(ts[0].end, ts[1].start) : "<w:p/>";
     const by = {};
     ts.forEach(function (t) {
-      const tbl = xml.slice(t.start, t.end), k = owCode(tbl).toLowerCase();
+      const tbl = xml.slice(t.start, t.end), k = qCode(tbl).toLowerCase();
       (by[k] = by[k] || []).push(tbl);
     });
     const kept = [];
     plan.forEach(function (s) {
       const pool = by[String(s.code).toLowerCase()] || [];
-      if (pool.length < s.count) throw new Error("Online Written file-এ " + s.code + "-এর " + pool.length + "টা প্রশ্ন, লাগে " + s.count + "টা");
+      if (pool.length < s.count) throw new Error(L + " file-এ " + s.code + "-এর " + pool.length + "টা প্রশ্ন, লাগে " + s.count + "টা");
       pool.slice(0, s.count).forEach(function (tbl, k) {
         const rows = rowsOf(tbl);
-        if (rows.length < 4) throw new Error("Online Written প্রশ্নের table-এ " + rows.length + "টা সারি, লাগে 4টা");
-        if (cellsOf(rows[1]).length < 2) throw new Error("Online Written প্রশ্নের দ্বিতীয় সারিতে ক্রমিক আর নম্বরের ঘর নেই");
+        if (rows.length < 4) throw new Error(L + " প্রশ্নের table-এ " + rows.length + "টা সারি, লাগে 4টা");
+        if (cellsOf(rows[1]).length < 2) throw new Error(L + " প্রশ্নের দ্বিতীয় সারিতে ক্রমিক আর নম্বরের ঘর নেই");
         kept.push(mapRows(tbl, function (tr, r) {
           if (r !== 1) return tr;
           return mapCells(tr, function (tc, c) { return c === 0 ? setCell(tc, s.from + k) : c === 1 ? setCell(tc, s.perQuestion) : tc; });
@@ -234,39 +239,51 @@
     });
     return head + kept.join(sep) + tail;
   }
-  /* Hold an Online Written file (already fitted) to the exam. → { ok, count, why? } */
-  async function checkOw(bytes, p) {
+  /* Hold a written file (already fitted) to the exam. → { ok, count, why? } */
+  async function checkWritten(bytes, p, kind) {
+    const L = WLABEL[kind];
     let parts;
     try { parts = await readZip(bytes); } catch (e) { return { ok: false, why: e.message }; }
     const doc = parts.find(function (x) { return x.name === DOC; });
     if (!doc) return { ok: false, why: "Word file-এ " + DOC + " নেই" };
-    const xml = new TextDecoder().decode(doc.data), plan = owPlan(p);
+    const xml = new TextDecoder().decode(doc.data), plan = writtenPlan(p, kind), full = writtenFull(p, kind);
     const ts = tables(xml).map(function (t) { return xml.slice(t.start, t.end); });
     const want = plan[plan.length - 1].to;
-    if (ts.length !== want) return { ok: false, count: ts.length, why: "Online Written file-এ " + ts.length + "টা প্রশ্ন, exam-এ " + want + "টা" };
+    if (ts.length !== want) return { ok: false, count: ts.length, why: L + " file-এ " + ts.length + "টা প্রশ্ন, exam-এ " + want + "টা" };
     let sum = 0;
     for (let i = 0; i < ts.length; i++) {
       const n = i + 1, s = plan.find(function (x) { return n >= x.from && n <= x.to; });
       const rows = rowsOf(ts[i]);
-      if (rows.length < 4) return { ok: false, count: ts.length, why: "Online Written প্রশ্ন " + n + "-এর table-এ " + rows.length + "টা সারি" };
+      if (rows.length < 4) return { ok: false, count: ts.length, why: L + " প্রশ্ন " + n + "-এর table-এ " + rows.length + "টা সারি" };
       const c2 = cellsOf(rows[1]).map(cellText);
-      if (owCode(ts[i]).toLowerCase() !== String(s.code).toLowerCase()) return { ok: false, count: ts.length, why: "Online Written প্রশ্ন " + n + "-এর subject \"" + owCode(ts[i]) + "\", হওয়ার কথা \"" + s.code + "\"" };
-      if (c2[0] !== String(n)) return { ok: false, count: ts.length, why: "Online Written প্রশ্ন " + n + "-এর ক্রমিক \"" + c2[0] + "\"" };
-      if (Number(c2[1]) !== Number(s.perQuestion)) return { ok: false, count: ts.length, why: "Online Written প্রশ্ন " + n + "-এর নম্বর " + c2[1] + ", হওয়ার কথা " + s.perQuestion };
+      if (qCode(ts[i]).toLowerCase() !== String(s.code).toLowerCase()) return { ok: false, count: ts.length, why: L + " প্রশ্ন " + n + "-এর subject \"" + qCode(ts[i]) + "\", হওয়ার কথা \"" + s.code + "\"" };
+      if (c2[0] !== String(n)) return { ok: false, count: ts.length, why: L + " প্রশ্ন " + n + "-এর ক্রমিক \"" + c2[0] + "\"" };
+      if (Number(c2[1]) !== Number(s.perQuestion)) return { ok: false, count: ts.length, why: L + " প্রশ্ন " + n + "-এর নম্বর " + c2[1] + ", হওয়ার কথা " + s.perQuestion };
       sum += Math.round(Number(c2[1]) * 100);
     }
-    if (sum !== Math.round(p.ow.fullMarks * 100)) return { ok: false, count: ts.length, why: "Online Written-এর নম্বরের যোগফল " + sum / 100 + ", full marks " + p.ow.fullMarks };
+    if (sum !== Math.round(full * 100)) return { ok: false, count: ts.length, why: L + "-এর নম্বরের যোগফল " + sum / 100 + ", full marks " + full };
     return { ok: true, count: ts.length };
   }
-  function fitOw(bytes, p) { const plan = owPlan(p); return rewriteDoc(bytes, function (x) { return fitOwXml(x, plan); }); }
-  /* What the generator is asked for. Its questionMark is a whole number at least 1; fitOw writes
-     the exact mark afterwards. */
-  function owRequest(p) {
-    const plan = owPlan(p), last = plan[plan.length - 1].to;
-    return { questionNumber: last, questionMark: Math.max(1, Math.round(plan[0].perQuestion)), subjectListBangla: "",
-      subjectListEnglish: plan.map(function (s) { return s.code; }).join(","), sequenceList: plan.map(function (s) { return s.from + "-" + s.to; }).join(","),
-      multiSet: false, setCount: 2, questionType: "OW" };
+  function fitWritten(bytes, p, kind) { const plan = writtenPlan(p, kind); return rewriteDoc(bytes, function (x) { return fitWrittenXml(x, plan, WLABEL[kind]); }); }
+  /* What the generator is asked for. Its questionMark is a whole number at least 1; fitWritten
+     writes the exact mark afterwards. SAQ gives the subject in both lists, as EXAM V5 did. */
+  function writtenRequest(p, kind) {
+    const plan = writtenPlan(p, kind), last = plan[plan.length - 1].to;
+    const codes = plan.map(function (s) { return s.code; }).join(",");
+    return { questionNumber: last, questionMark: Math.max(1, Math.round(plan[0].perQuestion)),
+      subjectListBangla: kind === "saq" ? codes : "", subjectListEnglish: codes,
+      sequenceList: plan.map(function (s) { return s.from + "-" + s.to; }).join(","),
+      multiSet: false, setCount: 2, questionType: kind === "saq" ? "SAQ" : "OW" };
   }
+  /* the Online Written names the earlier versions used */
+  function owPlan(p) { return writtenPlan(p, "ow"); }
+  function fitOwXml(xml, plan) { return fitWrittenXml(xml, plan, "Online Written"); }
+  function fitOw(bytes, p) { return fitWritten(bytes, p, "ow"); }
+  function checkOw(bytes, p) { return checkWritten(bytes, p, "ow"); }
+  function owRequest(p) { return writtenRequest(p, "ow"); }
+
+  /* A PDF for the written-question page: by its header, and not over the size cap. */
+  function isPdf(bytes) { return bytes && bytes.length > 5 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46 && bytes[4] === 0x2D; }
 
   /* What the generator is asked for, for an exam settled by validate(). */
   function mcqRequest(p) {
@@ -281,6 +298,7 @@
   root.UMSEXAMDOCX = {
     crc32: crc32, readZip: readZip, writeZip: writeZip, questions: questions, cellText: cellText,
     checkMcq: checkMcq, stripEnglishXml: stripEnglishXml, stripEnglish: stripEnglish, mcqRequest: mcqRequest, toBase64: toBase64,
-    owPlan: owPlan, fitOwXml: fitOwXml, fitOw: fitOw, checkOw: checkOw, owRequest: owRequest
+    owPlan: owPlan, fitOwXml: fitOwXml, fitOw: fitOw, checkOw: checkOw, owRequest: owRequest,
+    writtenPlan: writtenPlan, fitWrittenXml: fitWrittenXml, fitWritten: fitWritten, checkWritten: checkWritten, writtenRequest: writtenRequest, isPdf: isPdf
   };
 })(self);

@@ -210,7 +210,7 @@ const APPJS = read("app.js");
   const ids = E.FIELDS.map((f) => f.id);
   check("every form field is in app.html", ids.every((id) => new RegExp('id="' + id + '"').test(HTML)), ids.filter((id) => !new RegExp('id="' + id + '"').test(HTML)).join(","));
   const sec = HTML.slice(HTML.indexOf('<section id="pgExam"'), HTML.indexOf("</section>", HTML.indexOf('<section id="pgExam"')));
-  const RUN_CONTROLS = ["exDry", "exMcqFile", "exOwFile"];   // the run's own switch and question files, not exam parameters
+  const RUN_CONTROLS = ["exDry", "exMcqFile", "exOwFile", "exSaqFile", "exPdfBn", "exPdfBnSolve", "exPdfEn", "exPdfEnSolve"];   // the run's own switch and question files, not exam parameters
   const inPage = (sec.match(/<(?:input|select|textarea)[^>]*\sid="([^"]+)"/g) || []).map((m) => m.match(/id="([^"]+)"/)[1]).filter((id) => RUN_CONTROLS.indexOf(id) < 0);
   check("every input on the page is a known field (none is read by nobody)", inPage.length === ids.length && inPage.every((id) => ids.indexOf(id) >= 0), J(inPage.filter((id) => ids.indexOf(id) < 0)));
   check("every field fills a different parameter", new Set(E.FIELDS.map((f) => f.key)).size === E.FIELDS.length);
@@ -272,8 +272,8 @@ const APPJS = read("app.js");
   check("the server is checked before the tab is moved", start.indexOf("canWrite(base)") > 0 && start.indexOf("canWrite(base)") < start.indexOf("ensureTab("));
   check("the page checks the server again before Submit", /canWrite\(location\.origin\)/.test(body(PAGE, "submit")));
   check("the page refuses to Submit when it cannot hear UMS's answer", /if \(!root\.jQuery\) return \{ ok: false, sent: false/.test(body(PAGE, "submit")));
-  check("only the eight UMS pages of the flow are opened",
-    (RUN.match(/"\/[A-Z][A-Za-z]+\/[A-Za-z]+\/[A-Za-z]+"/g) || []).sort().join() === ['"/Administration/ExamRoutine/Create"', '"/Exam/ExamMcqQuestionSetPrintPermission/OnlinePermission"', '"/Exam/ExamMcqWordOnlineQuestion/ImportQuestion"', '"/Exam/ExamPermission/Index"', '"/Exam/ExamWordMcqQuestionSet/WordSetGenerate"', '"/Exam/Exams/CreateExam"', '"/Exam/Exams/ExamListForEdit"', '"/Exam/OnlineWrittenQuestion/ImportQuestion"'].join(),
+  check("only the ten UMS pages of the flow are opened",
+    (RUN.match(/"\/[A-Z][A-Za-z]+\/[A-Za-z]+\/[A-Za-z]+"/g) || []).sort().join() === ['"/Administration/ExamRoutine/Create"', '"/Exam/ExamMcqQuestionSetPrintPermission/OnlinePermission"', '"/Exam/ExamMcqWordOnlineQuestion/ImportQuestion"', '"/Exam/ExamPermission/Index"', '"/Exam/ExamWordMcqQuestionSet/WordSetGenerate"', '"/Exam/ExamWrittenQuestion/ImportWrittenQuestion"', '"/Exam/Exams/CreateExam"', '"/Exam/Exams/ExamListForEdit"', '"/Exam/OnlineWrittenQuestion/ImportQuestion"', '"/Exam/WordImportSaqQuestion/Index"'].join(),
     J(RUN.match(/"\/[A-Z][A-Za-z]+\/[A-Za-z]+\/[A-Za-z]+"/g)));
   check("only exam-core and exam-page are injected", /const FILES = \["menus\/exam\/exam-core\.js", "menus\/exam\/exam-page\.js"\]/.test(RUN));
   check("no answer from UMS is 'unsure', not 'failed' and not 'created'", /sent: errs\.length \? false : null/.test(PAGE) && /s\.sent === null \? "unsure"/.test(RUN));
@@ -286,7 +286,7 @@ const APPJS = read("app.js");
   check("…and set on again every time the page opens", /\$\("exDry"\)\.checked = true/.test(UI));
   check("…and never saved", !/exDry[^;]*storage|storage[^;]*exDry/.test(UI) && E.FIELDS.every((f) => f.id !== "exDry"));
   check("a live run asks confirm() first", /if \(!d\) \{[\s\S]*?confirm\(/.test(body(UI, "runClick")));
-  check("SAQ is refused until it is built (UI and page)", /if \(res\.p\.flags\.isSaq\) \{ status\(t\("ex_run_no_saq"\)\); return; \}/.test(UI) && /if \(f\.isSaq\) return \{ ok: false/.test(PAGE));
+  check("SAQ is no longer refused (UI and page)", !/ex_run_no_saq/.test(UI) && !/if \(f\.isSaq\) return \{ ok: false/.test(PAGE));
   check("clicks in the page are counted (submit, search, checkboxes)", clicks >= 3);
 }
 
@@ -507,10 +507,11 @@ const owTests = docxTests.then(async function () {
   check("fmtStamp: Dhaka time, the picker's format", E.fmtStamp(Date.UTC(2026, 11, 1, 18, 30, 0)) === "2026-12-02 00:30");
   check("OW file: fitted, then checked, then (Bangla) stripped and checked again", (function () {
     const q = RUN.slice(RUN.indexOf("async function questionFile"), RUN.indexOf("async function start("));
-    return q.indexOf("fitOw") > 0 && q.indexOf("fitOw") < q.indexOf("K.check(D, bytes, p)") && /stripEnglish\(bytes, kind\)/.test(q);
+    const fit = q.indexOf("fitWritten(bytes, p, kind)");
+    return fit > 0 && fit < q.indexOf("K.check(D, bytes, p)") && /if \(kind === "ow" \|\| kind === "saq"\)/.test(q) && /stripEnglish\(bytes, kind\)/.test(q);
   })());
   check("both files are settled before any server", start.indexOf("questionFile(") < start.indexOf("ensureTab("));
-  check("OW steps only for an OW exam: its import and the examiner permission", /p\.flags\.isWritten \? \[\{ path: IMPORT_OW/.test(start) && /p\.flags\.isWritten \? \[\{ path: EXAMINER/.test(start));
+  check("OW import only for an OW exam; the examiner permission for OW or SAQ", /p\.flags\.isWritten \? \[\{ path: IMPORT_OW/.test(start) && /p\.flags\.isWritten \|\| p\.flags\.isSaq \? \[\{ path: EXAMINER/.test(start));
   check("examiner permission comes after the online permission and before the routine",
     start.indexOf("EXAMINER") > start.indexOf("PERMIT, step") && start.indexOf("EXAMINER") < start.indexOf("ROUTINE, step"));
   check("examiner time is Dhaka time, made by the run at that step", /if \(a\.step === "examiner"\) msg\.stamp = X\(\)\.fmtStamp\(Date\.now\(\)\)/.test(start));
@@ -523,13 +524,61 @@ const owTests = docxTests.then(async function () {
   check("OW fill: a zero hour/minute is left blank", /setText\(dh, X\.blankIfZero\(d\.h\)\); setText\(dm, X\.blankIfZero\(d\.m\)\)/.test(FO));
   check("OW fill: upload type by its radio value, refused if absent", /input\[name="onlineWrittenScriptUploadType"\]\[value="' \+ o\.uploadType/.test(FO) && /if \(!radio\) return/.test(FO));
   check("OW fill: multiple rows carry each subject's marks", /onlineWrittenMarksPerSubject", s\.marks/.test(FO));
-  check("fill ticks exactly the exam's sections", /"#mcqExamType": f\.isMcq, "#onlineWrittenExamType": f\.isWritten, "#saqExamType": false/.test(PAGE));
+  check("fill ticks exactly the exam's sections", /"#mcqExamType": f\.isMcq, "#onlineWrittenExamType": f\.isWritten, "#saqExamType": f\.isSaq, "#writtenExamType": false/.test(PAGE));
   check("question set: the written unique set for an OW exam", /if \(msg\.p\.flags\.isWritten \|\| msg\.p\.flags\.isSaq\)[\s\S]*?#SaqOrOnlineWrittenUniqueSet/.test(PAGE));
   check("import: per-kind page and answers, unknown kind refused", /ow: \{ page: \/\\\/Exam\\\/OnlineWrittenQuestion\\\/ImportQuestion\/i/.test(PAGE) && /if \(!K\) return/.test(PAGE));
-  check("the generator permission is asked when ANY section lacks its own file", /const needGen = \(res\.p\.flags\.isMcq && !files\.mcq\) \|\| \(res\.p\.flags\.isWritten && !files\.ow\)/.test(UI));
+  check("the generator permission is asked when ANY section lacks its own file", /const needGen = \(f\.isMcq && !files\.mcq\) \|\| \(f\.isWritten && !files\.ow\) \|\| \(f\.isSaq && !files\.saq\)/.test(UI));
 }
 
-owTests.then(function () {
+/* ---- 14.104.0: SAQ ---- */
+/* An SAQ-shaped document: 4 rows per question, the subject in BOTH cells of row 1. */
+function saqDoc(code, n, mark) {
+  const cell = (t) => "<w:tc><w:p><w:r><w:t xml:space=\"preserve\">" + t + "</w:t></w:r></w:p></w:tc>";
+  const row = (a, b) => "<w:tr>" + cell(a) + cell(b) + "</w:tr>";
+  let body = "";
+  for (let i = 1; i <= n; i++) body += "<w:tbl>" + row(code, code) + row(String(i), String(mark)) + row("প্রশ্ন " + i, "Question " + i) + row("উত্তর " + i, "Answer " + i) + "</w:tbl><w:p/>";
+  return "<?xml version=\"1.0\"?><w:document xmlns:w=\"x\"><w:body>" + body + "</w:body></w:document>";
+}
+const saqTests = owTests.then(async function () {
+  const vS = (o) => E.validate(Object.assign({ servers: "4", examType: "live", examMode: "saq_only", saqSubject: "Chemistry", saqTotalQuestions: 2, saqFullMarks: 9, durationMinutes: 20 }, o));
+  const p = vS({}).p;
+  check("SAQ: 9 marks over 2 = 4.5 each", p.saq.perQuestion === 4.5);
+  const req = D.writtenRequest(p, "saq");
+  check("SAQ generator request: subject in both lists, type SAQ, a whole-number mark", req.subjectListBangla === "Chem" && req.subjectListEnglish === "Chem" && req.questionType === "SAQ" && req.questionMark === 5);
+  const fit = await D.fitWritten(await docx(saqDoc("Chem", 2, 5)), p, "saq");
+  check("SAQ: fitted to 4.5 each, adding up to 9", (await D.checkWritten(fit, p, "saq")).ok);
+  check("SAQ: the generator's 5s do not pass unfitted", !(await D.checkWritten(await docx(saqDoc("Chem", 2, 5)), p, "saq")).ok);
+  check("SAQ: wrong subject refused", await D.fitWritten(await docx(saqDoc("Phy", 2, 5)), p, "saq").then(() => false, () => true));
+  const st = await D.stripEnglish(fit, "saq");
+  const x = new TextDecoder().decode((await D.readZip(st)).find((e) => e.name === "word/document.xml").data);
+  check("SAQ strip: English question AND answer gone (the last row too), Bangla kept", !/Question 1|Answer 1/.test(x) && /প্রশ্ন 1/.test(x) && /উত্তর 1/.test(x) && (await D.checkWritten(st, p, "saq")).ok);
+  check("isPdf: by the %PDF- header", D.isPdf(new TextEncoder().encode("%PDF-1.7\n...")) && !D.isPdf(new TextEncoder().encode("<html>")) && !D.isPdf(new Uint8Array([80, 75, 3, 4, 0, 0])));
+});
+{
+  const RUN = read("menus/exam/exam-run.js"), PAGE = read("menus/exam/exam-page.js"), UI = read("menus/exam/exam.js");
+  const start = RUN.slice(RUN.indexOf("async function start("));
+  check("SAQ: its file and its PDFs are settled before any server", start.indexOf("writtenPdfs(") > 0 && start.indexOf("writtenPdfs(") < start.indexOf("ensureTab(") && /p\.flags\.isSaq \? \["saq"\]/.test(start));
+  check("SAQ: a missing or non-PDF file stops the whole run", /const pr = await writtenPdfs\([\s\S]*?if \(!pr\.ok\) \{[\s\S]*?return;/.test(start) && /if \(!D\.isPdf\(bytes\)\) return \{ ok: false/.test(RUN));
+  check("SAQ: the question PDF of every version the exam has is required, solves optional",
+    /key: "bn", sel: "#BanglaDocx"[^}]*need: function \(p\) \{ return p\.version !== "english"; \}/.test(RUN) &&
+    /key: "en", sel: "#EnglishDocx"[^}]*need: function \(p\) \{ return p\.version !== "bangla"; \}/.test(RUN) &&
+    /key: "bnSolve"[^}]*return false/.test(RUN) && /key: "enSolve"[^}]*return false/.test(RUN));
+  check("SAQ steps: word import, then the PDFs, both before the question set", start.indexOf("IMPORT_SAQ, step") > 0 && start.indexOf("IMPORT_PDF, step") > start.indexOf("IMPORT_SAQ, step") && start.indexOf("QSET, step") > start.indexOf("IMPORT_PDF, step"));
+  check("a page that goes away mid-step is 'unsure', not a crash of the whole run", /catch \(e\) \{\s*return \{ ok: false, sent: null, why: "পাতা মাঝপথে বদলে গেছে/.test(RUN));
+  const FS = PAGE.slice(PAGE.indexOf("async function fillSaq("), PAGE.indexOf("async function fill(msg)"));
+  check("SAQ fill: In-Branch platform for any SAQ exam", /const platWant = f\.isSaq \? "In-Branch Exam"/.test(PAGE));
+  check("SAQ fill: print from uploaded PDF, priority 2 — refused if the page lacks them", /#isPrintFromUploadedPdf/.test(FS) && /if \(!pdf\) return/.test(FS) && /o\.value === "2"/.test(FS));
+  check("SAQ fill: MCQ + SAQ needs its print template, no first-option fallback", /optionByText\(tpl, "Split MCQ_10_SAQ_4_A4"\)/.test(FS) && /if \(!pick\.ok\) return/.test(FS) && !/realOptions\(tpl\)\[0\]|tplOpts\[1\]/.test(FS));
+  check("SAQ fill: SAQ-only carries its own duration and target page", /if \(f\.isSaqOnly\) \{[\s\S]*?#targetPage[\s\S]*?#durationHour/.test(FS));
+  const IMP = PAGE.slice(PAGE.indexOf("function theButton("), PAGE.indexOf("/* ───────── the pages after import"));
+  check("SAQ / PDF pages: the button is named, or the ONE visible submit — no .btn-primary, no first-in-page", /if \(subs\.length === 1\)/.test(IMP) && !/btn-primary/.test(IMP) && !/querySelector\('#import, #Import/.test(IMP));
+  check("SAQ / PDF answers: non-JSON is 'unsure' (EXAM V5 took HTML under 400 as success)", /if \(!r\.json\) return \{ ok: false, sent: null/.test(IMP));
+  check("PDF page: every PDF handed in must find its box", /if \(!box\) return \{ ok: false, sent: false, why: "PDF-এর ঘর "/.test(IMP));
+  check("both pages check server, address and jQuery first (openImport)", /canWrite\(location\.origin\)/.test(IMP) && /pathRe\.test\(location\.pathname\)/.test(IMP) && /!root\.jQuery/.test(IMP) && /await pickExam\(msg\.exam\)/.test(IMP));
+  check("the UI hands the PDFs to the run", /pdfs: pdfs/.test(UI) && /bn: pick\("exPdfBn"\)/.test(UI));
+}
+
+saqTests.then(function () {
   console.log(fail ? "\n" + fail + " FAILED" : "\nসব ঠিক আছে");
   process.exit(fail ? 1 : 0);
 }, function (e) { console.log("FAIL  the docx tests threw: " + ((e && e.stack) || e)); process.exit(1); });

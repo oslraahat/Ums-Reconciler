@@ -164,12 +164,14 @@
     const res = X().validate(X().rawFromForm(readForm()));
     render();
     if (!res.ok) { status(t("ex_run_fix")); return; }
-    if (res.p.flags.isSaq) { status(t("ex_run_no_saq")); return; }
     /* Each section's question file: the user's own, or the generator — whose (plain http) host
-       permission is optional and asked for here, inside the click, before anything is awaited. */
+       permission is optional and asked for here, inside the click, before anything is awaited.
+       An SAQ exam's written PDFs are always the user's (exam-run writtenPdfs checks them). */
     const pick = function (id) { const el = $(id); return el && el.files && el.files[0] ? el.files[0] : null; };
-    const files = { mcq: res.p.flags.isMcq ? pick("exMcqFile") : null, ow: res.p.flags.isWritten ? pick("exOwFile") : null };
-    const needGen = (res.p.flags.isMcq && !files.mcq) || (res.p.flags.isWritten && !files.ow);
+    const f = res.p.flags;
+    const files = { mcq: f.isMcq ? pick("exMcqFile") : null, ow: f.isWritten ? pick("exOwFile") : null, saq: f.isSaq ? pick("exSaqFile") : null };
+    const pdfs = f.isSaq ? { bn: pick("exPdfBn"), bnSolve: pick("exPdfBnSolve"), en: pick("exPdfEn"), enSolve: pick("exPdfEnSolve") } : null;
+    const needGen = (f.isMcq && !files.mcq) || (f.isWritten && !files.ow) || (f.isSaq && !files.saq);
     let perm = Promise.resolve(true);
     if (needGen) { try { perm = chrome.permissions.request({ origins: ["http://question.tryasp.net/*"] }); } catch (e) { perm = Promise.resolve(false); } }
     const d = dry();
@@ -184,7 +186,7 @@
     const box = $("exLog"); if (box) box.innerHTML = "";
     status(t(d ? "ex_running_dry" : "ex_running_live"));
     const started = A.examRun.start({
-      p: res.p, dry: d, show: showMode, files: files, log: logLine,
+      p: res.p, dry: d, show: showMode, files: files, pdfs: pdfs, log: logLine,
       result: function (r) { rows.push(r); paintResults(); }
     });
     paintRun();

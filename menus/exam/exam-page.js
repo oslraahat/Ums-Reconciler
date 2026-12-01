@@ -8,6 +8,8 @@
  *   importQuestions(msg) on the MCQ (/Exam/ExamMcqWordOnlineQuestion/ImportQuestion) or Online
  *                 Written (/Exam/OnlineWrittenQuestion/ImportQuestion) page — picks the exam by its [code],
  *                 attaches the checked .docx, Import (UMS's review), then Save once. Writes questions.
+ *   importSaq(msg) on /Exam/WordImportSaqQuestion/Index — the SAQ .docx. Writes questions.
+ *   importPdf(msg) on /Exam/ExamWrittenQuestion/ImportWrittenQuestion — the written PDFs. Writes.
  *   qset(msg)     on /Exam/ExamWordMcqQuestionSet/WordSetGenerate — one question set. Writes.
  *   permit(msg)   on /Exam/ExamMcqQuestionSetPrintPermission/OnlinePermission — online permission,
  *                 results "After Submit the Exam". Writes.
@@ -211,13 +213,51 @@
     return { ok: true };
   }
 
+  /* SAQ — Templated Written (EXAM V5 [3]). One subject, its questions and one unique set; one minute
+     per script to evaluate; priority 2; printed from the uploaded PDF. An SAQ-only exam carries the
+     exam's own duration and target page; MCQ + SAQ prints with the "Split MCQ_10_SAQ_4_A4"
+     template, refused if the page does not offer it (EXAM V5 took the first template instead). */
+  async function fillSaq(p, log) {
+    const s = p.saq, f = p.flags;
+    const full = q("#saqFullMarks");
+    if (!full) return { ok: false, why: "#saqFullMarks পাতায় নেই" };
+    setText(full, s.fullMarks); await sleep(800);
+    const single = q("#singleSaqSubType");
+    if (!single) return { ok: false, why: "SAQ Single (#singleSaqSubType) পাতায় নেই" };
+    setChecked(single, true);
+    const r = await pickSingle("#saqSubject", s.subject, "SAQ");
+    if (!r.ok) return r;
+    const boxes = [["#saqTotalQuestions", s.totalQuestions], ["#saqTotalUniqueSet", "1"], ["#saqEvaluationMinute", "1"], ["#saqEvaluationSecond", "0"]];
+    for (let i = 0; i < boxes.length; i++) { const el = q(boxes[i][0]); if (!el) return { ok: false, why: boxes[i][0] + " পাতায় নেই" }; setText(el, boxes[i][1]); }
+    const pri = q("#saqPriority");
+    if (!pri || ![].some.call(pri.options, function (o) { return o.value === "2"; })) return { ok: false, why: "SAQ Priority 2 (#saqPriority) পাতায় নেই" };
+    selectValue(pri, "2");
+    const pdf = q("#isPrintFromUploadedPdf");
+    if (!pdf) return { ok: false, why: "\"Print from uploaded PDF\" (#isPrintFromUploadedPdf) পাতায় নেই" };
+    setChecked(pdf, true);
+    if (f.isSaqOnly) {
+      const d = X.splitDuration(p.durationMinutes);
+      const rest = [["#targetPage", "1"], ["#durationHour", d.h], ["#durationMinute", d.m]];
+      for (let i = 0; i < rest.length; i++) { const el = q(rest[i][0]); if (!el) return { ok: false, why: rest[i][0] + " পাতায় নেই" }; setText(el, rest[i][1]); }
+      log.push("SAQ সময়: " + d.h + "h " + d.m + "m");
+    } else {
+      const tpl = q("#QuestionPrintTemplate");
+      if (!tpl) return { ok: false, why: "Question Print Template (#QuestionPrintTemplate) পাতায় নেই" };
+      const pick = optionByText(tpl, "Split MCQ_10_SAQ_4_A4");
+      if (!pick.ok) return { ok: false, why: "Print template \"Split MCQ_10_SAQ_4_A4\" পাওয়া যায়নি। আছে: " + pick.list.join(" | ") };
+      selectValue(tpl, pick.option.value);
+      log.push("Print template: " + pick.option.text);
+    }
+    log.push("SAQ: " + r.text + " · " + s.totalQuestions + " প্রশ্ন · full " + s.fullMarks + " (প্রতিটা " + s.perQuestion + ")");
+    return { ok: true };
+  }
+
   async function fill(msg) {
     try {
       const p = msg.p, name = msg.name, log = [], f = p.flags;
       if (!X.canWrite(location.origin)) return { ok: false, why: "এই সার্ভারে লেখা চলে না: " + location.origin };
       if (!/\/Exam\/Exams\/CreateExam/i.test(location.pathname)) return { ok: false, why: "Create Exam পাতা না: " + location.pathname };
-      if (f.isSaq) return { ok: false, why: "এই version SAQ exam বানায় না" };
-      if (!f.isMcq && !f.isWritten) return { ok: false, why: "MCQ বা Online Written কিছুই বাছা হয়নি" };
+      if (!f.isMcq && !f.isWritten && !f.isSaq) return { ok: false, why: "MCQ, Online Written বা SAQ কিছুই বাছা হয়নি" };
 
       // 1. where the exam lives
       const casc = [["#OrganizationId", p.cascade.org, "Organization"], ["#ProgramId", p.cascade.program, "Program"],
@@ -230,10 +270,11 @@
 
       // 2. exam types: exactly the sections this exam has
       await waitFor(function () { const c = q("#mcqExamType"); return c && !c.disabled ? c : null; }, 10000);
-      const types = { "#mcqExamType": f.isMcq, "#onlineWrittenExamType": f.isWritten, "#saqExamType": false, "#writtenExamType": false };
+      const types = { "#mcqExamType": f.isMcq, "#onlineWrittenExamType": f.isWritten, "#saqExamType": f.isSaq, "#writtenExamType": false };
       for (const s in types) { const el = q(s); if (el) { setChecked(el, types[s]); await sleep(400); } }
       if (f.isMcq && !(q("#mcqExamType") || {}).checked) return { ok: false, why: "MCQ exam type টিক দেওয়া গেল না" };
       if (f.isWritten && !(q("#onlineWrittenExamType") || {}).checked) return { ok: false, why: "Online Written exam type টিক দেওয়া গেল না" };
+      if (f.isSaq && !(q("#saqExamType") || {}).checked) return { ok: false, why: "SAQ exam type টিক দেওয়া গেল না" };
 
       // 3. versions
       const bn = p.version !== "english", en = p.version !== "bangla";
@@ -243,7 +284,7 @@
       // 4. platform, template, switches
       const plat = q("#examPlatform");
       if (!plat) return { ok: false, why: "Exam Platform (#examPlatform) পাতায় নেই" };
-      const platWant = f.isPractice ? "Practice Exam" : "Live Exam";
+      const platWant = f.isSaq ? "In-Branch Exam" : (f.isPractice ? "Practice Exam" : "Live Exam");
       const pr = optionByText(plat, platWant);
       if (!pr.ok) return { ok: false, why: "Exam Platform \"" + platWant + "\" পাওয়া যায়নি। আছে: " + pr.list.join(" | ") };
       selectValue(plat, pr.option.value); await sleep(400);
@@ -261,6 +302,7 @@
       // 5. the sections
       if (f.isMcq) { const r = await fillMcq(p, log); if (!r.ok) return r; }
       if (f.isWritten) { const r = await fillOw(p, log); if (!r.ok) return r; }
+      if (f.isSaq) { const r = await fillSaq(p, log); if (!r.ok) return r; }
 
       // 6. the name
       const rest = [["#noofexam", "1"], ["#examName", name], ["#shortName", name]];
@@ -410,6 +452,89 @@
       if (X.isSuccess(sv.json)) return { ok: true, sent: true, message: (sv.json && sv.json.Message) || "" };
       return { ok: false, sent: true, why: "UMS: " + ((sv.json && sv.json.Message) || ("HTTP " + sv.status + " " + sv.text)) };
     } catch (e) { return { ok: false, sent: null, why: "Import-এ সমস্যা: " + (e && e.message || e) }; }
+  }
+
+  /* ───────── SAQ word import and written PDFs ───────── */
+  function attach(input, b64, name, mime) {
+    const bin = atob(b64), bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const dt = new DataTransfer();
+    dt.items.add(new File([bytes], name, { type: mime }));
+    input.files = dt.files;
+    fire(input, ["change"]);
+    return input.files.length === 1;
+  }
+  /* The page's button, named: the first of `ids` the page has; else the ONE visible submit button.
+     EXAM V5 took querySelector('#import, … button[type=submit]') — the first in page order, which
+     can be some other form's button — and on the PDF page fell back to any .btn-primary. */
+  function theButton(ids) {
+    for (let i = 0; i < ids.length; i++) { const b = q(ids[i]); if (b) return { ok: true, el: b }; }
+    const subs = [].filter.call(document.querySelectorAll('button[type="submit"], input[type="submit"]'), function (b) { return b.offsetParent !== null; });
+    if (subs.length === 1) return { ok: true, el: subs[0] };
+    return { ok: false, why: "বাটন বোঝা গেল না: " + ids.join(", ") + " নেই, আর দেখা যাওয়া submit বাটন " + subs.length + "টা" };
+  }
+  /* Guard, the form-style cascade, the exam by [code], unique set 1 — the opening the SAQ word page
+     and the written-PDF page share. */
+  async function openImport(msg, pathRe, label) {
+    if (!X.canWrite(location.origin)) return { ok: false, sent: false, why: "এই সার্ভারে লেখা চলে না: " + location.origin };
+    if (!pathRe.test(location.pathname)) return { ok: false, sent: false, why: label + " পাতা না: " + location.pathname };
+    if (!root.jQuery) return { ok: false, sent: false, why: "পাতার jQuery নেই — UMS-এর উত্তর শোনা যাবে না, তাই " + label + " করা হয়নি" };
+    const p = msg.p;
+    const casc = [["#OrganizationId", p.cascade.org, "Organization"], ["#ProgramId", p.cascade.program, "Program"],
+      ["#SessionId", p.cascade.session, "Session"], ["#CourseId", p.cascade.course, "Course"]];
+    for (let i = 0; i < casc.length; i++) {
+      if (!q(casc[i][0])) continue;
+      const r = await pickCascade(casc[i][0], casc[i][1], casc[i][2]);
+      if (!r.ok) return Object.assign({ sent: false }, r);
+    }
+    const ex = await pickExam(msg.exam);
+    if (!ex.ok) return Object.assign({ sent: false }, ex);
+    const set = await waitFor(function () { const s = q("#UniqueSet"); return s && [].some.call(s.options, function (o) { return o.value === "1"; }) ? s : null; }, 10000);
+    if (!set) return { ok: false, sent: false, why: label + ": Unique Set 1 পাওয়া যায়নি (#UniqueSet)" };
+    selectValue(set, "1");
+    return { ok: true };
+  }
+  /* A press whose answer must be JSON success. A page answer that is not JSON is "unsure" — EXAM V5
+     counted any HTML under status 400 as success, error pages included. */
+  async function pressForJson(btn, re, ms, label) {
+    const heard = hear(re, ms);
+    btn.click();
+    const r = await heard;
+    if (!r) return { ok: false, sent: null, why: label + "-এর পর UMS উত্তর দেয়নি — পাতায় দেখো হয়েছে কিনা" };
+    if (!r.json) return { ok: false, sent: null, why: label + "-এর উত্তর JSON না (HTTP " + r.status + ") — পাতায় দেখো হয়েছে কিনা" };
+    if (X.isSuccess(r.json) || r.json.success === true) return { ok: true, sent: true, message: r.json.Message || r.json.message || "" };
+    return { ok: false, sent: true, why: label + " — UMS: " + (r.json.Message || r.json.message || ("HTTP " + r.status)) };
+  }
+  /* /Exam/WordImportSaqQuestion/Index — the SAQ questions (.docx). */
+  async function importSaq(msg) {
+    try {
+      const o = await openImport(msg, /\/Exam\/WordImportSaqQuestion\/Index/i, "SAQ import");
+      if (!o.ok) return o;
+      const input = q("#Docx");
+      if (!input) return { ok: false, sent: false, why: "SAQ file-এর ঘর (#Docx) পাতায় নেই" };
+      if (!attach(input, msg.b64, msg.fileName, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")) return { ok: false, sent: false, why: "SAQ file ঘরে বসানো গেল না" };
+      const b = theButton(["#Import", "#import", "#submit"]);
+      if (!b.ok) return { ok: false, sent: false, why: "SAQ import: " + b.why };
+      return await pressForJson(b.el, /WordImportSaqQuestion/i, msg.timeout || 180000, "SAQ import");
+    } catch (e) { return { ok: false, sent: null, why: "SAQ import-এ সমস্যা: " + (e && e.message || e) }; }
+  }
+  /* /Exam/ExamWrittenQuestion/ImportWrittenQuestion — the student-facing PDFs (Bangla / English,
+     and their solves when given). Every PDF handed in must find its box. */
+  async function importPdf(msg) {
+    try {
+      const o = await openImport(msg, /\/Exam\/ExamWrittenQuestion\/ImportWrittenQuestion/i, "Written PDF");
+      if (!o.ok) return o;
+      const pdfs = msg.pdfs || [];
+      if (!pdfs.length) return { ok: false, sent: false, why: "কোনো PDF দেওয়া হয়নি" };
+      for (let i = 0; i < pdfs.length; i++) {
+        const box = q(pdfs[i].sel);
+        if (!box) return { ok: false, sent: false, why: "PDF-এর ঘর " + pdfs[i].sel + " পাতায় নেই" };
+        if (!attach(box, pdfs[i].b64, pdfs[i].name, "application/pdf")) return { ok: false, sent: false, why: pdfs[i].sel + "-এ PDF বসানো গেল না" };
+      }
+      const b = theButton(["#submit", "#Import", "#import"]);
+      if (!b.ok) return { ok: false, sent: false, why: "Written PDF: " + b.why };
+      return await pressForJson(b.el, /ImportWrittenQuestion/i, msg.timeout || 180000, "Written PDF import");
+    } catch (e) { return { ok: false, sent: null, why: "Written PDF import-এ সমস্যা: " + (e && e.message || e) }; }
   }
 
   /* ───────── the pages after import: same opening, one button each ───────── */
@@ -601,5 +726,5 @@
     } catch (e) { return { ok: false, sent: null, why: "Examiner Permission-এ সমস্যা: " + (e && e.message || e) }; }
   }
 
-  root.UMSEXAMPAGE = { fill: fill, submit: submit, find: find, importQuestions: importQuestions, qset: qset, permit: permit, examiner: examiner, routine: routine, optionByText: optionByText };
+  root.UMSEXAMPAGE = { fill: fill, submit: submit, find: find, importQuestions: importQuestions, importSaq: importSaq, importPdf: importPdf, qset: qset, permit: permit, examiner: examiner, routine: routine, optionByText: optionByText };
 })(self);

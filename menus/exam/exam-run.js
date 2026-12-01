@@ -6,9 +6,10 @@
  *   2. dry run: stop here, the filled form stays on screen to be read;
  *   3. otherwise press Submit ONCE (exam-page submit) — the exam is written;
  *   4. open /Exam/Exams/ExamListForEdit and find the exam by this run's name (exam-page find);
- *   5. import the questions: MCQ and/or Online Written (exam-page importQuestions);
+ *   5. import the questions: MCQ and/or Online Written (importQuestions), SAQ (importSaq) and the
+ *      SAQ's written PDFs (importPdf);
  *   6. generate the question set (qset), 7. give the online permission (permit),
- *   8. Online Written: the examiner permission (examiner), stamped in Dhaka time;
+ *   8. Online Written / SAQ: the examiner permission (examiner), stamped in Dhaka time;
  *   9. create and publish the routine (routine), its window counted from that step, Dhaka time.
  * Before any server: each section's question file is fetched (or the user's own is read) and held
  * to the exam, so no exam is created for questions that do not fit it — in a dry run too.
@@ -16,7 +17,7 @@
  * Only ums.osl.team / ums-N.osl.team (exam-core canWrite), checked before the tab is moved and
  * again inside the page before every write. Runs from the app page rather than background.js: the
  * tab APIs are the same, and the run belongs to the page that started it.
- * MCQ and Online Written (14.103.0); SAQ is not built yet; servers one after another. */
+ * MCQ, Online Written (14.103.0) and SAQ (14.104.0); servers one after another. */
 (function () {
   "use strict";
   var A = self.APP || (self.APP = {});
@@ -25,7 +26,8 @@
   const CREATE = "/Exam/Exams/CreateExam", LIST = "/Exam/Exams/ExamListForEdit", IMPORT = "/Exam/ExamMcqWordOnlineQuestion/ImportQuestion",
     QSET = "/Exam/ExamWordMcqQuestionSet/WordSetGenerate", PERMIT = "/Exam/ExamMcqQuestionSetPrintPermission/OnlinePermission",
     ROUTINE = "/Administration/ExamRoutine/Create", IMPORT_OW = "/Exam/OnlineWrittenQuestion/ImportQuestion",
-    EXAMINER = "/Exam/ExamPermission/Index";
+    EXAMINER = "/Exam/ExamPermission/Index", IMPORT_SAQ = "/Exam/WordImportSaqQuestion/Index",
+    IMPORT_PDF = "/Exam/ExamWrittenQuestion/ImportWrittenQuestion";
   const sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
 
   let tab = { tabId: null, winId: null };
@@ -71,12 +73,19 @@
     await sleep(400);
     return { ok: true };
   }
+  /* One step inside the page. A step whose page goes away under it (the form posted and the page
+     navigated, the tab closed) cannot say what happened: that is "unsure" (sent: null), never a
+     thrown error that ends the whole run, and never a success. */
   async function step(tabId, name, msg, ms) {
-    await chrome.scripting.executeScript({ target: { tabId: tabId }, files: FILES, world: "MAIN" });
-    const run = chrome.scripting.executeScript({ target: { tabId: tabId }, world: "MAIN",
-      func: function (s, m) { return self.UMSEXAMPAGE[s](m); }, args: [name, msg || {}] });
-    const res = await Promise.race([run, sleep(ms).then(function () { return null; })]);
-    return (res && res[0] && res[0].result) || { ok: false, why: "পাতা " + Math.round(ms / 1000) + " সেকেন্ডে কোনো উত্তর দেয়নি" };
+    try {
+      await chrome.scripting.executeScript({ target: { tabId: tabId }, files: FILES, world: "MAIN" });
+      const run = chrome.scripting.executeScript({ target: { tabId: tabId }, world: "MAIN",
+        func: function (s, m) { return self.UMSEXAMPAGE[s](m); }, args: [name, msg || {}] });
+      const res = await Promise.race([run, sleep(ms).then(function () { return null; })]);
+      return (res && res[0] && res[0].result) || { ok: false, sent: null, why: "পাতা " + Math.round(ms / 1000) + " সেকেন্ডে কোনো উত্তর দেয়নি" };
+    } catch (e) {
+      return { ok: false, sent: null, why: "পাতা মাঝপথে বদলে গেছে বা বন্ধ হয়েছে (" + ((e && e.message) || e) + ") — UMS-এ দেখো হয়েছে কিনা" };
+    }
   }
 
   /* ───────── the question files ─────────
@@ -89,8 +98,32 @@
   const MAX_BYTES = 20 * 1024 * 1024;
   const KINDS = {
     mcq: { label: "MCQ", api: "/api/QuestionGenerator/generate-mcq", req: function (D, p) { return D.mcqRequest(p); }, check: function (D, b, p) { return D.checkMcq(b, p); } },
-    ow: { label: "Online Written", api: "/api/QuestionGenerator/generate-saq", req: function (D, p) { return D.owRequest(p); }, check: function (D, b, p) { return D.checkOw(b, p); } }
+    ow: { label: "Online Written", api: "/api/QuestionGenerator/generate-saq", req: function (D, p) { return D.writtenRequest(p, "ow"); }, check: function (D, b, p) { return D.checkWritten(b, p, "ow"); } },
+    saq: { label: "SAQ", api: "/api/QuestionGenerator/generate-saq", req: function (D, p) { return D.writtenRequest(p, "saq"); }, check: function (D, b, p) { return D.checkWritten(b, p, "saq"); } }
   };
+  /* The written-question PDFs an SAQ exam prints from (it is set to print from the uploaded PDF).
+     EXAM V5 made them with a Python script that is not available here, so they are the user's:
+     the question PDF for every version the exam has is required, the solve PDFs are optional.
+     Each must be a PDF by its header. */
+  const PDF_BOXES = [
+    { key: "bn", sel: "#BanglaDocx", label: "Bangla question PDF", need: function (p) { return p.version !== "english"; } },
+    { key: "bnSolve", sel: "#BanglaSolveDocx", label: "Bangla solve PDF", need: function () { return false; } },
+    { key: "en", sel: "#EnglishDocx", label: "English question PDF", need: function (p) { return p.version !== "bangla"; } },
+    { key: "enSolve", sel: "#EnglishSolveDocx", label: "English solve PDF", need: function () { return false; } }
+  ];
+  async function writtenPdfs(p, given, log) {
+    const D = self.UMSEXAMDOCX, out = [];
+    for (let i = 0; i < PDF_BOXES.length; i++) {
+      const b = PDF_BOXES[i], f = given && given[b.key];
+      if (!f) { if (b.need(p)) return { ok: false, why: "SAQ-এর জন্য " + b.label + " লাগবে — SAQ অংশে file দাও" }; continue; }
+      if (f.size > MAX_BYTES) return { ok: false, why: b.label + " 20 MB-এর বেশি" };
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      if (!D.isPdf(bytes)) return { ok: false, why: b.label + " PDF না: " + f.name };
+      out.push({ sel: b.sel, name: f.name, b64: D.toBase64(bytes) });
+      log("info", b.label + ": " + f.name);
+    }
+    return { ok: true, list: out };
+  }
   async function questionFile(kind, p, file, log) {
     const D = self.UMSEXAMDOCX, K = KINDS[kind];
     let bytes, fileName;
@@ -115,8 +148,8 @@
       if (bytes.length > MAX_BYTES) return { ok: false, why: K.label + " file 20 MB-এর বেশি" };
       log("info", K.label + " question file: " + fileName + " (" + Math.round(bytes.length / 1024) + " KB)");
     }
-    if (kind === "ow") {
-      try { bytes = await D.fitOw(bytes, p); } catch (e) { return { ok: false, why: "Online Written file exam-এর মাপে আনা গেল না: " + e.message }; }
+    if (kind === "ow" || kind === "saq") {
+      try { bytes = await D.fitWritten(bytes, p, kind); } catch (e) { return { ok: false, why: K.label + " file exam-এর মাপে আনা গেল না: " + e.message }; }
     }
     let c = await K.check(D, bytes, p);
     if (!c.ok) return { ok: false, why: K.label + " file exam-এর সাথে মেলে না: " + c.why };
@@ -130,7 +163,8 @@
     return { ok: true, b64: D.toBase64(bytes), fileName: fileName };
   }
 
-  /* opts: { p (validate().p), dry, show, files { mcq, ow } (File|null each), log(kind, text), result(row) } → resolves when done */
+  /* opts: { p (validate().p), dry, show, files { mcq, ow, saq } (File|null each), pdfs { bn, bnSolve, en, enSolve } (File|null),
+     log(kind, text), result(row) } → resolves when done */
   async function start(opts) {
     if (state) return;
     state = { stop: false };
@@ -139,7 +173,7 @@
     try {
       /* The questions first: no exam is created for a file that is not right. */
       const files = opts.files || {}, qf = {};
-      const kinds = (p.flags.isMcq ? ["mcq"] : []).concat(p.flags.isWritten ? ["ow"] : []);
+      const kinds = (p.flags.isMcq ? ["mcq"] : []).concat(p.flags.isWritten ? ["ow"] : [], p.flags.isSaq ? ["saq"] : []);
       for (let i = 0; i < kinds.length; i++) {
         const r = await questionFile(kinds[i], p, files[kinds[i]] || null, log);
         if (!r.ok) {
@@ -148,6 +182,16 @@
           return;
         }
         qf[kinds[i]] = r;
+      }
+      let pdfs = null;
+      if (p.flags.isSaq) {
+        const pr = await writtenPdfs(p, opts.pdfs || {}, log);
+        if (!pr.ok) {
+          log("no", pr.why);
+          p.servers.forEach(function (sv) { opts.result({ server: sv.server, base: sv.base, name: name, status: "fail", why: pr.why }); });
+          return;
+        }
+        pdfs = pr.list;
       }
       for (let i = 0; i < p.servers.length; i++) {
         const sv = p.servers[i], base = sv.base;
@@ -196,9 +240,11 @@
         const after = [].concat(
           p.flags.isMcq ? [{ path: IMPORT, step: "importQuestions", kind: "mcq", label: "MCQ question import", ms: 400000 }] : [],
           p.flags.isWritten ? [{ path: IMPORT_OW, step: "importQuestions", kind: "ow", label: "Online Written question import", ms: 400000 }] : [],
+          p.flags.isSaq ? [{ path: IMPORT_SAQ, step: "importSaq", kind: "saq", label: "SAQ question import", ms: 400000 },
+                           { path: IMPORT_PDF, step: "importPdf", label: "Written PDF import", ms: 400000 }] : [],
           [{ path: QSET, step: "qset", label: "Question Set", ms: 400000 },
            { path: PERMIT, step: "permit", label: "Online Permission", ms: 90000 }],
-          p.flags.isWritten ? [{ path: EXAMINER, step: "examiner", label: "Examiner Permission", ms: 90000 }] : [],
+          p.flags.isWritten || p.flags.isSaq ? [{ path: EXAMINER, step: "examiner", label: "Examiner Permission", ms: 90000 }] : [],
           [{ path: ROUTINE, step: "routine", label: "Routine publish", ms: 120000 }]
         );
         let stopped = false;
@@ -211,6 +257,7 @@
           const msg = { p: p, exam: fd.exam, timeout: 180000 };
           if (a.kind) { msg.kind = a.kind; msg.b64 = qf[a.kind].b64; msg.fileName = qf[a.kind].fileName; }
           if (a.step === "examiner") msg.stamp = X().fmtStamp(Date.now());
+          if (a.step === "importPdf") msg.pdfs = pdfs;
           /* The routine opens `startOffsetMinutes` from NOW — this step — in Dhaka time, so the
              minutes the earlier steps took are never eaten out of the window. */
           if (a.step === "routine") { msg.window = X().routineWindow(Date.now(), p); log("mut", "  " + msg.window.start + " → " + msg.window.end + " (Dhaka time)"); }
