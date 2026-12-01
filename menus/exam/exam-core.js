@@ -343,7 +343,7 @@
 
     p.cascade = {
       org: str(r.cascadeOrg) || "UDVASH", session: str(r.cascadeSession) || "2025",
-      program: str(r.cascadeProgram) || "Engineering Admission", course: str(r.cascadeCourse) || "Engineering Full Course"
+      program: str(r.cascadeProgram) || "Engineering Admission Program", course: str(r.cascadeCourse) || "Engineering Full Course 2025 [Offline]"
     };
 
     const dur = toNum(r.durationMinutes);
@@ -471,8 +471,8 @@
     { id: "exVersion", key: "examVersion", sec: "all", def: "both" },
     { id: "exOrg", key: "cascadeOrg", sec: "all", def: "UDVASH" },
     { id: "exSession", key: "cascadeSession", sec: "all", def: "2025" },
-    { id: "exProgram", key: "cascadeProgram", sec: "all", def: "Engineering Admission" },
-    { id: "exCourse", key: "cascadeCourse", sec: "all", def: "Engineering Full Course" },
+    { id: "exProgram", key: "cascadeProgram", sec: "all", def: "Engineering Admission Program" },
+    { id: "exCourse", key: "cascadeCourse", sec: "all", def: "Engineering Full Course 2025 [Offline]" },
     { id: "exDuration", key: "durationMinutes", sec: "mcqsaq", def: "10" },
     { id: "exMcqType", key: "mcqSubjectType", sec: "mcq", def: "single" },
     { id: "exMcqSubject", key: "mcqSubject", sec: "mcqS" },

@@ -120,7 +120,9 @@ const v = (over) => E.validate(Object.assign({}, BASE, over));
   check("0 questions refused", !v({ totalQuestions: 0 }).ok);
   check("0 minutes refused", !v({ durationMinutes: 0 }).ok);
   check("negative mark over 100 refused", !v({ negativeMarkPct: 150 }).ok);
-  check("cascade defaults", a.p.cascade.org === "UDVASH" && a.p.cascade.course === "Engineering Full Course");
+  /* Exact names: on ums-4 (01 Dec 2026, session 2025) "Engineering Full Course" matched four courses
+     ([Offline], [Online], [Combo], [Lite Combo]) and the dry run rightly refused it. */
+  check("cascade defaults are the exact names", a.p.cascade.org === "UDVASH" && a.p.cascade.program === "Engineering Admission Program" && a.p.cascade.course === "Engineering Full Course 2025 [Offline]");
 }
 {
   const m = v({ mcqSubjectType: "multiple", mcqSubjects: "Physics, Chemistry, Higher Mathematics", mcqSequenceList: "1-10,11-20,21-30", mcqCompulsorySubjects: "Phy", mcqMaxSubjectCount: 2, totalQuestions: "" });
@@ -300,6 +302,13 @@ const APPJS = read("app.js");
   check("one partial match is taken", P.optionByText(sel(["Select", "UDVASH", "UNMESH"]), "udv").ok);
   check("two partial matches are refused", !P.optionByText(sel(["Select", "Engineering Full Course", "Engineering Full Course (Online)"]), "Full Course").ok);
   check("no match is refused, with the list", (function () { const r = P.optionByText(sel(["Select", "2024", "2025"]), "2026"); return !r.ok && r.list.join() === "2024,2025"; })());
+  /* ums-4, 01 Dec 2026: a dropdown whose list was appended twice (same value, same text) */
+  const twice = { options: [{ value: "", textContent: "Select" }, { value: "68", textContent: "Engineering Admission Program" }, { value: "82", textContent: "Varsity 'KA' Admission Program" }, { value: "68", textContent: "Engineering Admission Program" }, { value: "82", textContent: "Varsity 'KA' Admission Program" }] };
+  check("a list appended twice: one option per value, so 'Engineering Admission' is ONE match", P.optionByText(twice, "Engineering Admission").ok && P.optionByText(twice, "Engineering Admission").option.value === "68");
+  check("selectValue fires ONE change (no extra jQuery trigger — it doubled every cascade on ums-4)", (function () {
+    const src = read("menus/exam/exam-page.js"), b = src.slice(src.indexOf("function selectValue("), src.indexOf("}", src.indexOf("function selectValue(")) + 1);
+    return /fire\(sel, \["change"\]\)/.test(b) && !/trigger\(/.test(b);
+  })());
 }
 
 /* ---- 14.98.0: the page, run against a stand-in DOM ---- */

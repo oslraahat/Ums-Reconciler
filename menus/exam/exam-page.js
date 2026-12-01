@@ -58,9 +58,14 @@
     if (!!el.checked !== !!want) { el.checked = !!want; fire(el, ["change"]); }
     return true;
   }
+  /* The real options, each value once: a page that appended its list twice must not make one
+     option look like two. */
   function realOptions(sel) {
-    return [].filter.call(sel.options, function (o) { return o.value !== "" && o.value !== "0"; })
-      .map(function (o) { return { value: o.value, text: txt(o) }; });
+    const seen = {};
+    return [].filter.call(sel.options, function (o) {
+      if (o.value === "" || o.value === "0" || seen[o.value]) return false;
+      seen[o.value] = 1; return true;
+    }).map(function (o) { return { value: o.value, text: txt(o) }; });
   }
   /* An option by its text: exact (case-blind), else the ONE option that contains it. */
   function optionByText(sel, wanted) {
@@ -71,11 +76,14 @@
     if (exact.length === 0 && part.length === 1) return { ok: true, option: part[0] };
     return { ok: false, many: exact.length > 1 || part.length > 1, list: opts.map(function (o) { return o.text; }) };
   }
+  /* ONE change event. A native event already reaches the page's jQuery handlers (jQuery listens with
+     addEventListener); 14.99.0 also fired jQuery's trigger("change"), so every cascade loaded twice
+     and each dropdown below came back with every option doubled — on ums-4 (01 Dec 2026) that made
+     "Engineering Admission" match two Program options and the dry run refused. */
   function selectValue(sel, value) {
     sel.removeAttribute("disabled");
     sel.value = value;
     fire(sel, ["change"]);
-    if (root.jQuery) { try { root.jQuery(sel).trigger("change"); } catch (e) {} }
   }
   /* Wait for the dropdown to offer the wanted text (the page loads it after the one above changes),
      then pick it. */
