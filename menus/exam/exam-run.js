@@ -4,18 +4,19 @@
  * Per server, in order:
  *   1. open /Exam/Exams/CreateExam and fill it (exam-page fill) — nothing sent;
  *   2. dry run: stop here, the filled form stays on screen to be read;
- *   3. otherwise press Submit ONCE (exam-page submit) — the only write;
+ *   3. otherwise press Submit ONCE (exam-page submit) — the exam is written;
  *   4. open /Exam/Exams/ExamListForEdit and find the exam by this run's name (exam-page find);
- *   5. open the MCQ import page and import the question file (exam-page importMcq);
- *   6. generate the question set (exam-page qset), 7. give the online permission (permit),
- *   8. create and publish the routine (routine), its window counted from that step, Dhaka time.
- * Before any server: the question file is fetched (or the user's own is read) and held to the
- * exam, so no exam is created for questions that do not fit it — in a dry run too.
+ *   5. import the questions: MCQ and/or Online Written (exam-page importQuestions);
+ *   6. generate the question set (qset), 7. give the online permission (permit),
+ *   8. Online Written: the examiner permission (examiner), stamped in Dhaka time;
+ *   9. create and publish the routine (routine), its window counted from that step, Dhaka time.
+ * Before any server: each section's question file is fetched (or the user's own is read) and held
+ * to the exam, so no exam is created for questions that do not fit it — in a dry run too.
  *
  * Only ums.osl.team / ums-N.osl.team (exam-core canWrite), checked before the tab is moved and
- * again inside the page before Submit. Runs from the app page rather than background.js: the tab
- * APIs are the same, and the run belongs to the page that started it.
- * 14.99.0: MCQ exams only; servers one after another. */
+ * again inside the page before every write. Runs from the app page rather than background.js: the
+ * tab APIs are the same, and the run belongs to the page that started it.
+ * MCQ and Online Written (14.103.0); SAQ is not built yet; servers one after another. */
 (function () {
   "use strict";
   var A = self.APP || (self.APP = {});
@@ -23,7 +24,8 @@
   const FILES = ["menus/exam/exam-core.js", "menus/exam/exam-page.js"];
   const CREATE = "/Exam/Exams/CreateExam", LIST = "/Exam/Exams/ExamListForEdit", IMPORT = "/Exam/ExamMcqWordOnlineQuestion/ImportQuestion",
     QSET = "/Exam/ExamWordMcqQuestionSet/WordSetGenerate", PERMIT = "/Exam/ExamMcqQuestionSetPrintPermission/OnlinePermission",
-    ROUTINE = "/Administration/ExamRoutine/Create";
+    ROUTINE = "/Administration/ExamRoutine/Create", IMPORT_OW = "/Exam/OnlineWrittenQuestion/ImportQuestion",
+    EXAMINER = "/Exam/ExamPermission/Index";
   const sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
 
   let tab = { tabId: null, winId: null };
@@ -77,50 +79,58 @@
     return (res && res[0] && res[0].result) || { ok: false, why: "পাতা " + Math.round(ms / 1000) + " সেকেন্ডে কোনো উত্তর দেয়নি" };
   }
 
-  /* ───────── the MCQ question file ─────────
+  /* ───────── the question files ─────────
      From the user's own .docx, or from the question generator (http://question.tryasp.net — plain
-     http, an optional host permission asked for when Run is pressed). Either way it is held to the
-     exam (exam-docx checkMcq) before anything is created, and a Bangla-only exam has its English
-     column emptied and is checked again. One file serves every server of the run. */
+     http, an optional host permission asked for when Run is pressed). Either way each file is held
+     to the exam before anything is created; an Online Written file is first fitted (exam-docx fitOw:
+     the subjects' questions kept, serials and exact marks written); a Bangla-only exam has its
+     English column emptied and is checked again. One file per section serves every server. */
   const GEN = "http://question.tryasp.net";
   const MAX_BYTES = 20 * 1024 * 1024;
-  async function questionFile(p, file, log) {
-    const D = self.UMSEXAMDOCX;
+  const KINDS = {
+    mcq: { label: "MCQ", api: "/api/QuestionGenerator/generate-mcq", req: function (D, p) { return D.mcqRequest(p); }, check: function (D, b, p) { return D.checkMcq(b, p); } },
+    ow: { label: "Online Written", api: "/api/QuestionGenerator/generate-saq", req: function (D, p) { return D.owRequest(p); }, check: function (D, b, p) { return D.checkOw(b, p); } }
+  };
+  async function questionFile(kind, p, file, log) {
+    const D = self.UMSEXAMDOCX, K = KINDS[kind];
     let bytes, fileName;
     if (file) {
-      if (!/\.docx$/i.test(file.name)) return { ok: false, why: "শুধু .docx file চলবে: " + file.name };
-      if (file.size > MAX_BYTES) return { ok: false, why: "File 20 MB-এর বেশি" };
+      if (!/\.docx$/i.test(file.name)) return { ok: false, why: K.label + ": শুধু .docx file চলবে: " + file.name };
+      if (file.size > MAX_BYTES) return { ok: false, why: K.label + ": file 20 MB-এর বেশি" };
       bytes = new Uint8Array(await file.arrayBuffer()); fileName = file.name;
-      log("info", "Question file: " + file.name + " (নিজের)");
+      log("info", K.label + " question file: " + file.name + " (নিজের)");
     } else {
-      log("info", "Question generator থেকে MCQ file আনছি…");
+      log("info", "Question generator থেকে " + K.label + " file আনছি…");
       let j;
       try {
-        const r = await fetch(GEN + "/api/QuestionGenerator/generate-mcq", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(D.mcqRequest(p)), credentials: "omit" });
+        const r = await fetch(GEN + K.api, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(K.req(D, p)), credentials: "omit" });
         j = await r.json();
       } catch (e) { return { ok: false, why: "Question generator-এ পৌঁছানো গেল না: " + (e && e.message || e) }; }
-      if (!j || j.success !== true) return { ok: false, why: "Question generator: " + ((j && j.message) || "উত্তর বোঝা গেল না") };
+      if (!j || j.success !== true) return { ok: false, why: "Question generator (" + K.label + "): " + ((j && j.message) || "উত্তর বোঝা গেল না") };
       fileName = String(j.fileName || (j.files && j.files[0]) || "");
       if (!/^[\w.-]+\.docx$/.test(fileName)) return { ok: false, why: "Question generator অচেনা file নাম দিয়েছে: " + fileName.slice(0, 80) };
       const dl = await fetch(GEN + "/api/QuestionGenerator/download/" + encodeURIComponent(fileName), { credentials: "omit" });
-      if (!dl.ok) return { ok: false, why: "Question file নামানো গেল না: HTTP " + dl.status };
+      if (!dl.ok) return { ok: false, why: K.label + " file নামানো গেল না: HTTP " + dl.status };
       bytes = new Uint8Array(await dl.arrayBuffer());
-      if (bytes.length > MAX_BYTES) return { ok: false, why: "Question file 20 MB-এর বেশি" };
-      log("info", "Question file: " + fileName + " (" + Math.round(bytes.length / 1024) + " KB)");
+      if (bytes.length > MAX_BYTES) return { ok: false, why: K.label + " file 20 MB-এর বেশি" };
+      log("info", K.label + " question file: " + fileName + " (" + Math.round(bytes.length / 1024) + " KB)");
     }
-    let c = await D.checkMcq(bytes, p);
-    if (!c.ok) return { ok: false, why: "Question file exam-এর সাথে মেলে না: " + c.why };
+    if (kind === "ow") {
+      try { bytes = await D.fitOw(bytes, p); } catch (e) { return { ok: false, why: "Online Written file exam-এর মাপে আনা গেল না: " + e.message }; }
+    }
+    let c = await K.check(D, bytes, p);
+    if (!c.ok) return { ok: false, why: K.label + " file exam-এর সাথে মেলে না: " + c.why };
     if (p.version === "bangla") {
-      try { bytes = await D.stripEnglish(bytes); } catch (e) { return { ok: false, why: "English মোছা গেল না: " + e.message }; }
-      c = await D.checkMcq(bytes, p);
-      if (!c.ok) return { ok: false, why: "English মোছার পরে file ভেঙেছে: " + c.why };
-      log("mut", "  শুধু Bangla: English column মুছে দেওয়া হয়েছে");
+      try { bytes = await D.stripEnglish(bytes, kind); } catch (e) { return { ok: false, why: K.label + ": English মোছা গেল না: " + e.message }; }
+      c = await K.check(D, bytes, p);
+      if (!c.ok) return { ok: false, why: K.label + ": English মোছার পরে file ভেঙেছে: " + c.why };
+      log("mut", "  শুধু Bangla: " + K.label + "-এর English column মুছে দেওয়া হয়েছে");
     }
-    log("ok", "Question file ঠিক আছে: " + c.count + "টা প্রশ্ন, subject " + Array.from(new Set(c.codes)).join(", "));
+    log("ok", K.label + " question file ঠিক আছে: " + c.count + "টা প্রশ্ন");
     return { ok: true, b64: D.toBase64(bytes), fileName: fileName };
   }
 
-  /* opts: { p (validate().p), dry, show, file (File|null), log(kind, text), result(row) } → resolves when done */
+  /* opts: { p (validate().p), dry, show, files { mcq, ow } (File|null each), log(kind, text), result(row) } → resolves when done */
   async function start(opts) {
     if (state) return;
     state = { stop: false };
@@ -128,11 +138,16 @@
     log("info", (opts.dry ? "🔍 মহড়া" : "▶ আসল run") + " · নাম: " + name);
     try {
       /* The questions first: no exam is created for a file that is not right. */
-      const qf = await questionFile(p, opts.file || null, log);
-      if (!qf.ok) {
-        log("no", qf.why);
-        p.servers.forEach(function (sv) { opts.result({ server: sv.server, base: sv.base, name: name, status: "fail", why: qf.why }); });
-        return;
+      const files = opts.files || {}, qf = {};
+      const kinds = (p.flags.isMcq ? ["mcq"] : []).concat(p.flags.isWritten ? ["ow"] : []);
+      for (let i = 0; i < kinds.length; i++) {
+        const r = await questionFile(kinds[i], p, files[kinds[i]] || null, log);
+        if (!r.ok) {
+          log("no", r.why);
+          p.servers.forEach(function (sv) { opts.result({ server: sv.server, base: sv.base, name: name, status: "fail", why: r.why }); });
+          return;
+        }
+        qf[kinds[i]] = r;
       }
       for (let i = 0; i < p.servers.length; i++) {
         const sv = p.servers[i], base = sv.base;
@@ -173,25 +188,19 @@
         const made = "Exam Id " + fd.exam.examId + " · Code " + fd.exam.examCode;
         log("ok", base + " · " + made);
 
-        log("info", base + " · MCQ question import");
-        g = await go(tabId, base, IMPORT);
-        if (!g.ok) { row.why = made + " · কিন্তু import পাতা খোলা গেল না: " + g.why; log("no", base + " · " + row.why); opts.result(row); continue; }
-        const im = await step(tabId, "importMcq", { p: p, exam: fd.exam, b64: qf.b64, fileName: qf.fileName, timeout: 180000 }, 400000);
-        if (!im.ok) {
-          row.status = im.sent === null ? "unsure" : "fail";
-          row.why = made + " · কিন্তু question import " + (row.status === "unsure" ? "অনিশ্চিত: " : "হয়নি: ") + im.why;
-          log(row.status === "unsure" ? "warn" : "no", base + " · " + row.why); opts.result(row); continue;
-        }
-        log("ok", base + " · question import হয়েছে" + (im.message ? " (" + im.message + ")" : ""));
-        let done = made + " · question import";
+        let done = made;
 
-        /* After the questions: the question set, the online permission, then the routine. A step
-           that fails ends this server's run there — the next one would only fail on top of it. */
-        const after = [
-          { path: QSET, step: "qset", label: "Question Set", ms: 400000 },
-          { path: PERMIT, step: "permit", label: "Online Permission", ms: 90000 },
-          { path: ROUTINE, step: "routine", label: "Routine publish", ms: 120000 }
-        ];
+        /* After the exam: its questions (MCQ, Online Written), the question set, the online
+           permission, the examiner permission (Online Written), then the routine. A step that
+           fails ends this server's run there — the next one would only fail on top of it. */
+        const after = [].concat(
+          p.flags.isMcq ? [{ path: IMPORT, step: "importQuestions", kind: "mcq", label: "MCQ question import", ms: 400000 }] : [],
+          p.flags.isWritten ? [{ path: IMPORT_OW, step: "importQuestions", kind: "ow", label: "Online Written question import", ms: 400000 }] : [],
+          [{ path: QSET, step: "qset", label: "Question Set", ms: 400000 },
+           { path: PERMIT, step: "permit", label: "Online Permission", ms: 90000 }],
+          p.flags.isWritten ? [{ path: EXAMINER, step: "examiner", label: "Examiner Permission", ms: 90000 }] : [],
+          [{ path: ROUTINE, step: "routine", label: "Routine publish", ms: 120000 }]
+        );
         let stopped = false;
         for (let k = 0; k < after.length; k++) {
           const a = after[k];
@@ -200,6 +209,8 @@
           g = await go(tabId, base, a.path);
           if (!g.ok) { row.why = done + " · কিন্তু " + a.label + " পাতা খোলা গেল না: " + g.why; stopped = true; break; }
           const msg = { p: p, exam: fd.exam, timeout: 180000 };
+          if (a.kind) { msg.kind = a.kind; msg.b64 = qf[a.kind].b64; msg.fileName = qf[a.kind].fileName; }
+          if (a.step === "examiner") msg.stamp = X().fmtStamp(Date.now());
           /* The routine opens `startOffsetMinutes` from NOW — this step — in Dhaka time, so the
              minutes the earlier steps took are never eaten out of the window. */
           if (a.step === "routine") { msg.window = X().routineWindow(Date.now(), p); log("mut", "  " + msg.window.start + " → " + msg.window.end + " (Dhaka time)"); }

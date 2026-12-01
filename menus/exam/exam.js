@@ -164,12 +164,14 @@
     const res = X().validate(X().rawFromForm(readForm()));
     render();
     if (!res.ok) { status(t("ex_run_fix")); return; }
-    if (res.p.mode !== "mcq") { status(t("ex_run_mcq_only")); return; }
-    /* The question file: the user's own, or the generator — whose (plain http) host permission is
-       optional and asked for here, inside the click, before anything is awaited. */
-    const fileEl = $("exMcqFile"), file = fileEl && fileEl.files && fileEl.files[0] ? fileEl.files[0] : null;
+    if (res.p.flags.isSaq) { status(t("ex_run_no_saq")); return; }
+    /* Each section's question file: the user's own, or the generator — whose (plain http) host
+       permission is optional and asked for here, inside the click, before anything is awaited. */
+    const pick = function (id) { const el = $(id); return el && el.files && el.files[0] ? el.files[0] : null; };
+    const files = { mcq: res.p.flags.isMcq ? pick("exMcqFile") : null, ow: res.p.flags.isWritten ? pick("exOwFile") : null };
+    const needGen = (res.p.flags.isMcq && !files.mcq) || (res.p.flags.isWritten && !files.ow);
     let perm = Promise.resolve(true);
-    if (!file) { try { perm = chrome.permissions.request({ origins: ["http://question.tryasp.net/*"] }); } catch (e) { perm = Promise.resolve(false); } }
+    if (needGen) { try { perm = chrome.permissions.request({ origins: ["http://question.tryasp.net/*"] }); } catch (e) { perm = Promise.resolve(false); } }
     const d = dry();
     if (!d) {
       const list = res.p.servers.map(function (s) { return s.base; }).join(", ");
@@ -182,7 +184,7 @@
     const box = $("exLog"); if (box) box.innerHTML = "";
     status(t(d ? "ex_running_dry" : "ex_running_live"));
     const started = A.examRun.start({
-      p: res.p, dry: d, show: showMode, file: file, log: logLine,
+      p: res.p, dry: d, show: showMode, files: files, log: logLine,
       result: function (r) { rows.push(r); paintResults(); }
     });
     paintRun();

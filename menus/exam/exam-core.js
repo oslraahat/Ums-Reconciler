@@ -239,6 +239,12 @@
     return pad(t.d) + "/" + pad(t.mo) + "/" + t.y + " " + pad(h12) + ":" + pad(t.mi) + " " + ap;
   }
 
+  /* The examiner-permission picker's format: "2026-12-01 15:05", Dhaka time. */
+  function fmtStamp(ms) {
+    const t = dhaka(ms);
+    return t.y + "-" + pad(t.mo) + "-" + pad(t.d) + " " + pad(t.h) + ":" + pad(t.mi);
+  }
+
   /* ───────────────────────── the exam ───────────────────────── */
 
   const TYPES = { live: 1, practice: 1 };
@@ -534,7 +540,7 @@
     shortNameOf: shortNameOf, matchSubject: matchSubject,
     subjectRanges: subjectRanges, evenRanges: evenRanges, perQuestionMark: perQuestionMark,
     compulsoryTest: compulsoryTest, maxSubjectsFor: maxSubjectsFor, splitDuration: splitDuration,
-    dhaka: dhaka, fmtRoutine: fmtRoutine, minutesNeeded: minutesNeeded,
+    dhaka: dhaka, fmtRoutine: fmtRoutine, fmtStamp: fmtStamp, minutesNeeded: minutesNeeded,
     examPrefix: examPrefix, pickCreatedExam: pickCreatedExam, isSuccess: isSuccess,
     validate: validate, routineWindow: routineWindow
   };

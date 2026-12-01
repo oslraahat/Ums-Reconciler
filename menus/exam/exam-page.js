@@ -5,11 +5,14 @@
  *   submit()      presses the form's own Submit once and reads UMS's answer. Writes the exam.
  *   find(msg)     on /Exam/Exams/ExamListForEdit — searches this run's name, picks the one row
  *                 that carries it (exam-core pickCreatedExam). Read only.
- *   importMcq(msg) on /Exam/ExamMcqWordOnlineQuestion/ImportQuestion — picks the exam by its [code],
+ *   importQuestions(msg) on the MCQ (/Exam/ExamMcqWordOnlineQuestion/ImportQuestion) or Online
+ *                 Written (/Exam/OnlineWrittenQuestion/ImportQuestion) page — picks the exam by its [code],
  *                 attaches the checked .docx, Import (UMS's review), then Save once. Writes questions.
  *   qset(msg)     on /Exam/ExamWordMcqQuestionSet/WordSetGenerate — one question set. Writes.
  *   permit(msg)   on /Exam/ExamMcqQuestionSetPrintPermission/OnlinePermission — online permission,
  *                 results "After Submit the Exam". Writes.
+ *   examiner(msg) on /Exam/ExamPermission/Index — Online Written / SAQ: examiner permission for
+ *                 the one row carrying this exam, stamped in Dhaka time. Writes.
  *   routine(msg)  on /Administration/ExamRoutine/Create — platform, window, the exam as a row,
  *                 Create & Publish once. Writes the routine students see.
  *
@@ -101,13 +104,120 @@
     return out;
   }
 
-  /* ───────── fill: CreateExam, MCQ ───────── */
+  /* ───────── fill: CreateExam — MCQ and/or Online Written ───────── */
+
+  /* Multiple-subject rows (EXAM V5 fillSubjectRows). Picking row i's subject copies row i-1's
+     "To" + 1 into its "From"; typing "To" fills Total and the next row's From. The page's own
+     From/To/Total are read back and must equal the plan. */
+  async function fillRows(prefix, plan, perRow, label) {
+    await waitFor(function () { return q("#" + prefix + "Subject"); }, 15000);
+    setChecked(q(prefix === "mcq" ? "#multipleMcqSubType" : "#multipleOnlineWrittenSubType"), true);
+    if (!(await waitFor(function () { return q("#" + prefix + "Subject0"); }, 15000))) return { ok: false, why: label + ": Multiple subject-এর সারি আসেনি (#" + prefix + "Subject0)" };
+    await sleep(300);
+    const rows = document.querySelectorAll('select[name="' + prefix + 'Subject"]').length;
+    if (plan.length > rows) return { ok: false, why: label + ": " + plan.length + "টা subject দেওয়া, কিন্তু এই course-এ " + rows + "টা সারি" };
+    const opts = realOptions(q("#" + prefix + "Subject0"));
+    for (let i = 0; i < plan.length; i++) {
+      const s = plan[i], m = X.matchSubject(opts, s.name);
+      if (!m.ok) return { ok: false, why: label + " সারি " + (i + 1) + ": " + m.why };
+      selectValue(q("#" + prefix + "Subject" + i), m.option.value); await sleep(200);
+      setText(q("#" + prefix + "QuestionTo" + i), s.to);
+      const extra = perRow(s);
+      for (let k = 0; k < extra.length; k++) {
+        const el = q("#" + extra[k][0] + i);
+        if (!el) return { ok: false, why: label + " সারি " + (i + 1) + ": #" + extra[k][0] + i + " পাতায় নেই" };
+        setText(el, extra[k][1]);
+      }
+      setChecked(q("#" + prefix + "Compulsory_" + i), !!s.compulsory);
+      await sleep(150);
+    }
+    for (let i = 0; i < plan.length; i++) {
+      const s = plan[i], f = q("#" + prefix + "QuestionFrom" + i), tt = q("#" + prefix + "QuestionTo" + i), tot = q("#" + prefix + "TotalQuestions" + i);
+      if (!f || !tt || !tot || Number(f.value) !== s.from || Number(tt.value) !== s.to || Number(tot.value) !== s.count) {
+        return { ok: false, why: label + " সারি " + (i + 1) + " (" + s.name + ") দেখাচ্ছে " + (f && f.value) + "–" + (tt && tt.value) + " মোট " + (tot && tot.value) + ", হওয়ার কথা " + s.from + "–" + s.to + " মোট " + s.count };
+      }
+    }
+    return { ok: true };
+  }
+  async function pickSingle(sel, wanted, label) {
+    const box = await waitFor(function () { const s = q(sel); return s && realOptions(s).length ? s : null; }, 15000);
+    if (!box) return { ok: false, why: label + " Subject-এর তালিকা আসেনি (" + sel + ")" };
+    const m = X.matchSubject(realOptions(box), wanted);
+    if (!m.ok) return { ok: false, why: label + " " + m.why };
+    selectValue(box, m.option.value); await sleep(300);
+    return { ok: true, text: m.option.text };
+  }
+
+  async function fillMcq(p, log) {
+    setChecked(q("#acceptPartialAnswer"), true);
+    const ans = q("#AnswerOptionId");
+    if (ans) { const ar = optionByText(ans, "4"); if (ar.ok) selectValue(ans, ar.option.value); }
+    if (q("#mcqFullMarks")) setText(q("#mcqFullMarks"), p.mcq.fullMarks);
+    if (!p.mcq.multi) {
+      setChecked(q("#singleMcqSubType"), true);
+      const r = await pickSingle("#mcqSubject", p.mcq.subject, "MCQ");
+      if (!r.ok) return r;
+      log.push("MCQ subject: " + r.text);
+      const boxes = [["#mcqTotalQuestions", p.mcq.totalQuestions], ["#mcqMarksPerQuestion", p.mcq.marksPerQuestion], ["#mcqNegativeMark", p.mcq.negativeField]];
+      for (let i = 0; i < boxes.length; i++) { const el = q(boxes[i][0]); if (!el) return { ok: false, why: boxes[i][0] + " পাতায় নেই" }; setText(el, boxes[i][1]); }
+    } else {
+      const r = await fillRows("mcq", p.mcq.plan, function () { return [["mcqMarksPerQuestion", p.mcq.marksPerQuestion], ["mcqNegativeMark", p.mcq.negativeField]]; }, "MCQ");
+      if (!r.ok) return r;
+      if (q("#mcqMaxSubCount")) setText(q("#mcqMaxSubCount"), p.mcq.maxSubjects);
+      log.push("MCQ subjects: " + p.mcq.plan.map(function (s) { return s.name + " " + s.from + "-" + s.to; }).join(", "));
+    }
+    const d = X.splitDuration(p.durationMinutes);
+    const rest = [["#totalUniqueSet", "1"], ["#durationHour", d.h], ["#durationMinute", d.m], ["#targetPage", "01"]];
+    for (let i = 0; i < rest.length; i++) { const el = q(rest[i][0]); if (el) setText(el, rest[i][1]); else if (rest[i][0] === "#durationMinute") return { ok: false, why: "#durationMinute পাতায় নেই" }; }
+    log.push("MCQ: " + p.mcq.totalQuestions + " প্রশ্ন · full " + p.mcq.fullMarks + " · " + d.h + "h " + d.m + "m");
+    return { ok: true };
+  }
+
+  /* Online Written (EXAM V5 [3]). Its duration boxes are swept by the page's "Value Can not be
+     Zero" check, so a zero hour or minute is left blank. */
+  async function fillOw(p, log) {
+    const o = p.ow;
+    if (q("#onlineWrittenFullMarks")) setText(q("#onlineWrittenFullMarks"), o.fullMarks);
+    if (o.multi) {
+      const r = await fillRows("onlineWritten", o.plan, function (s) { return [["onlineWrittenMarksPerSubject", s.marks]]; }, "Online Written");
+      if (!r.ok) return r;
+      if (q("#onlineWrittenMaxSubCount")) setText(q("#onlineWrittenMaxSubCount"), o.maxSubjects);
+      log.push("OW subjects: " + o.plan.map(function (s) { return s.name + " " + s.from + "-" + s.to + " (" + s.marks + ")"; }).join(", "));
+    } else {
+      const single = q("#singleOnlineWrittenSubType");
+      if (!single) return { ok: false, why: "Online Written Single (#singleOnlineWrittenSubType) পাতায় নেই" };
+      setChecked(single, true);
+      const r = await pickSingle("#onlineWrittenSubject", o.subject, "Online Written");
+      if (!r.ok) return r;
+      const boxes = [["#onlineWrittenFullMark", o.fullMarks], ["#onlineWrittenTotalQuestions", o.totalQuestions], ["#onlineWrittenTotalMaxQToAns", o.totalQuestions]];
+      setChecked(q("#onlineWrittenSinglePartTypeSingle"), true);
+      for (let i = 0; i < boxes.length; i++) { const el = q(boxes[i][0]); if (!el) return { ok: false, why: boxes[i][0] + " পাতায় নেই" }; setText(el, boxes[i][1]); }
+      log.push("OW subject: " + r.text);
+    }
+    const set = q("#totalOnlineWrittenUniqueSet");
+    if (!set) return { ok: false, why: "#totalOnlineWrittenUniqueSet পাতায় নেই" };
+    setText(set, "1");
+    const d = X.splitDuration(o.durationMinutes);
+    const dh = q("#onlineWrittenDurationHour"), dm = q("#onlineWrittenDurationMinute");
+    if (!dh || !dm) return { ok: false, why: "Online Written-এর সময়ের ঘর পাতায় নেই" };
+    setText(dh, X.blankIfZero(d.h)); setText(dm, X.blankIfZero(d.m));
+    const radio = q('input[name="onlineWrittenScriptUploadType"][value="' + o.uploadType + '"]');
+    if (!radio) return { ok: false, why: "Script Upload Type (" + o.uploadType + ") পাতায় নেই" };
+    setChecked(radio, true);
+    const up = q("#onlineWrittenTimeAllowedForUploadInMin");
+    if (!up) return { ok: false, why: "Upload-এর সময়ের ঘর (#onlineWrittenTimeAllowedForUploadInMin) পাতায় নেই" };
+    setText(up, o.uploadMinutes);
+    log.push("OW: " + o.totalQuestions + " প্রশ্ন · full " + o.fullMarks + " · " + d.h + "h " + d.m + "m + upload " + o.uploadMinutes + "m · " + (o.uploadType === "20" ? "Full Script & Is Splitting" : "Question-wise"));
+    return { ok: true };
+  }
+
   async function fill(msg) {
     try {
-      const p = msg.p, name = msg.name, log = [];
+      const p = msg.p, name = msg.name, log = [], f = p.flags;
       if (!X.canWrite(location.origin)) return { ok: false, why: "এই সার্ভারে লেখা চলে না: " + location.origin };
       if (!/\/Exam\/Exams\/CreateExam/i.test(location.pathname)) return { ok: false, why: "Create Exam পাতা না: " + location.pathname };
-      if (!p.flags.isMcq || p.flags.isWritten || p.flags.isSaq) return { ok: false, why: "এই version শুধু MCQ exam বানায়" };
+      if (f.isSaq) return { ok: false, why: "এই version SAQ exam বানায় না" };
+      if (!f.isMcq && !f.isWritten) return { ok: false, why: "MCQ বা Online Written কিছুই বাছা হয়নি" };
 
       // 1. where the exam lives
       const casc = [["#OrganizationId", p.cascade.org, "Organization"], ["#ProgramId", p.cascade.program, "Program"],
@@ -118,12 +228,12 @@
         log.push(casc[i][2] + ": " + r.picked);
       }
 
-      // 2. exam types: MCQ on, the rest off
+      // 2. exam types: exactly the sections this exam has
       await waitFor(function () { const c = q("#mcqExamType"); return c && !c.disabled ? c : null; }, 10000);
-      const types = { "#mcqExamType": true, "#onlineWrittenExamType": false, "#saqExamType": false, "#writtenExamType": false };
-      for (const s in types) { const el = q(s); if (el) { setChecked(el, types[s]); await sleep(250); } }
-      if (!q("#mcqExamType") || !q("#mcqExamType").checked) return { ok: false, why: "MCQ exam type টিক দেওয়া গেল না" };
-      setChecked(q("#acceptPartialAnswer"), true);
+      const types = { "#mcqExamType": f.isMcq, "#onlineWrittenExamType": f.isWritten, "#saqExamType": false, "#writtenExamType": false };
+      for (const s in types) { const el = q(s); if (el) { setChecked(el, types[s]); await sleep(400); } }
+      if (f.isMcq && !(q("#mcqExamType") || {}).checked) return { ok: false, why: "MCQ exam type টিক দেওয়া গেল না" };
+      if (f.isWritten && !(q("#onlineWrittenExamType") || {}).checked) return { ok: false, why: "Online Written exam type টিক দেওয়া গেল না" };
 
       // 3. versions
       const bn = p.version !== "english", en = p.version !== "bangla";
@@ -133,7 +243,7 @@
       // 4. platform, template, switches
       const plat = q("#examPlatform");
       if (!plat) return { ok: false, why: "Exam Platform (#examPlatform) পাতায় নেই" };
-      const platWant = p.flags.isPractice ? "Practice Exam" : "Live Exam";
+      const platWant = f.isPractice ? "Practice Exam" : "Live Exam";
       const pr = optionByText(plat, platWant);
       if (!pr.ok) return { ok: false, why: "Exam Platform \"" + platWant + "\" পাওয়া যায়নি। আছে: " + pr.list.join(" | ") };
       selectValue(plat, pr.option.value); await sleep(400);
@@ -148,59 +258,17 @@
       const word = q("#importFromWord");
       if (word && word.offsetParent !== null) setChecked(word, true);
 
-      // 5. MCQ
-      const ans = q("#AnswerOptionId");
-      if (ans) { const ar = optionByText(ans, "4"); if (ar.ok) selectValue(ans, ar.option.value); }
-      if (q("#mcqFullMarks")) setText(q("#mcqFullMarks"), p.mcq.fullMarks);
-      if (!p.mcq.multi) {
-        setChecked(q("#singleMcqSubType"), true);
-        const sub = await waitFor(function () { const s = q("#mcqSubject"); return s && realOptions(s).length ? s : null; }, 15000);
-        if (!sub) return { ok: false, why: "MCQ Subject-এর তালিকা আসেনি (#mcqSubject)" };
-        const m = X.matchSubject(realOptions(sub), p.mcq.subject);
-        if (!m.ok) return { ok: false, why: "MCQ " + m.why };
-        selectValue(sub, m.option.value); await sleep(300);
-        log.push("Subject: " + m.option.text);
-        const boxes = [["#mcqTotalQuestions", p.mcq.totalQuestions], ["#mcqMarksPerQuestion", p.mcq.marksPerQuestion], ["#mcqNegativeMark", p.mcq.negativeField]];
-        for (let i = 0; i < boxes.length; i++) { const el = q(boxes[i][0]); if (!el) return { ok: false, why: boxes[i][0] + " পাতায় নেই" }; setText(el, boxes[i][1]); }
-      } else {
-        await waitFor(function () { return q("#mcqSubject"); }, 15000);
-        setChecked(q("#multipleMcqSubType"), true);
-        if (!(await waitFor(function () { return q("#mcqSubject0"); }, 15000))) return { ok: false, why: "Multiple subject-এর সারি আসেনি (#mcqSubject0)" };
-        await sleep(300);
-        const rows = document.querySelectorAll('select[name="mcqSubject"]').length;
-        if (p.mcq.plan.length > rows) return { ok: false, why: p.mcq.plan.length + "টা subject দেওয়া, কিন্তু এই course-এ " + rows + "টা সারি" };
-        const opts = realOptions(q("#mcqSubject0"));
-        for (let i = 0; i < p.mcq.plan.length; i++) {
-          const s = p.mcq.plan[i];
-          const m = X.matchSubject(opts, s.name);
-          if (!m.ok) return { ok: false, why: "MCQ সারি " + (i + 1) + ": " + m.why };
-          selectValue(q("#mcqSubject" + i), m.option.value); await sleep(200);
-          setText(q("#mcqQuestionTo" + i), s.to);
-          setText(q("#mcqMarksPerQuestion" + i), p.mcq.marksPerQuestion);
-          setText(q("#mcqNegativeMark" + i), p.mcq.negativeField);
-          setChecked(q("#mcqCompulsory_" + i), !!s.compulsory);
-          await sleep(150);
-        }
-        for (let i = 0; i < p.mcq.plan.length; i++) {
-          const s = p.mcq.plan[i];
-          const f = q("#mcqQuestionFrom" + i), tt = q("#mcqQuestionTo" + i), tot = q("#mcqTotalQuestions" + i);
-          if (!f || !tt || !tot || Number(f.value) !== s.from || Number(tt.value) !== s.to || Number(tot.value) !== s.count) {
-            return { ok: false, why: "MCQ সারি " + (i + 1) + " (" + s.name + ") দেখাচ্ছে " + (f && f.value) + "–" + (tt && tt.value) + " মোট " + (tot && tot.value) + ", হওয়ার কথা " + s.from + "–" + s.to + " মোট " + s.count };
-          }
-        }
-        if (q("#mcqMaxSubCount")) setText(q("#mcqMaxSubCount"), p.mcq.maxSubjects);
-        log.push("Subjects: " + p.mcq.plan.map(function (s) { return s.name + " " + s.from + "-" + s.to; }).join(", "));
-      }
+      // 5. the sections
+      if (f.isMcq) { const r = await fillMcq(p, log); if (!r.ok) return r; }
+      if (f.isWritten) { const r = await fillOw(p, log); if (!r.ok) return r; }
 
-      // 6. duration, sets, name
-      const d = X.splitDuration(p.durationMinutes);
-      const rest = [["#totalUniqueSet", "1"], ["#durationHour", d.h], ["#durationMinute", d.m], ["#targetPage", "01"], ["#noofexam", "1"], ["#examName", name], ["#shortName", name]];
-      for (let i = 0; i < rest.length; i++) { const el = q(rest[i][0]); if (el) setText(el, rest[i][1]); else if (/examName|durationMinute/.test(rest[i][0])) return { ok: false, why: rest[i][0] + " পাতায় নেই" }; }
-      log.push("Name: " + name + " · " + d.h + "h " + d.m + "m · full " + p.mcq.fullMarks);
+      // 6. the name
+      const rest = [["#noofexam", "1"], ["#examName", name], ["#shortName", name]];
+      for (let i = 0; i < rest.length; i++) { const el = q(rest[i][0]); if (el) setText(el, rest[i][1]); else if (rest[i][0] === "#examName") return { ok: false, why: "#examName পাতায় নেই" }; }
+      log.push("Name: " + name);
 
       await sleep(300);
-      const errs = clientErrors();
-      return { ok: true, log: log, warnings: errs };
+      return { ok: true, log: log, warnings: clientErrors() };
     } catch (e) { return { ok: false, why: "পাতায় fill করতে গিয়ে সমস্যা: " + (e && e.message || e) }; }
   }
 
@@ -266,7 +334,11 @@
     } catch (e) { return { ok: false, why: "Exam খুঁজতে গিয়ে সমস্যা: " + (e && e.message || e) }; }
   }
 
-  /* ───────── importMcq: /Exam/ExamMcqWordOnlineQuestion/ImportQuestion ───────── */
+  /* ───────── importQuestions: MCQ or Online Written ───────── */
+  const IMPORTS = {
+    mcq: { page: /\/Exam\/ExamMcqWordOnlineQuestion\/ImportQuestion/i, review: /ReviewImportQuestion/i, save: /\/ExamMcqWordOnlineQuestion\/ImportQuestion(\?|$)/i, label: "MCQ" },
+    ow: { page: /\/Exam\/OnlineWrittenQuestion\/ImportQuestion/i, review: /OnlineWrittenQuestion\/ReviewImportQuestion/i, save: /\/OnlineWrittenQuestion\/ImportQuestion(\?|$)/i, label: "Online Written" }
+  };
   /* The exam is chosen through the page's own typeahead — its click is what sets #ExamId and loads
      #UniqueSet — and the row is picked by its "[code]" tag, never by a loose text match. Then the
      file goes in, Import (UMS's review) and, only if that passed, Save once. */
@@ -288,10 +360,12 @@
     if (!id) return { ok: false, why: tag + " বাছার পরেও #ExamId = " + ((q("#ExamId") || {}).value || "(খালি)") + ", হওয়ার কথা " + exam.examId };
     return { ok: true };
   }
-  async function importMcq(msg) {
+  async function importQuestions(msg) {
     try {
       if (!X.canWrite(location.origin)) return { ok: false, sent: false, why: "এই সার্ভারে লেখা চলে না: " + location.origin };
-      if (!/\/Exam\/ExamMcqWordOnlineQuestion\/ImportQuestion/i.test(location.pathname)) return { ok: false, sent: false, why: "MCQ import পাতা না: " + location.pathname };
+      const K = IMPORTS[msg.kind];
+      if (!K) return { ok: false, sent: false, why: "অচেনা import: " + msg.kind };
+      if (!K.page.test(location.pathname)) return { ok: false, sent: false, why: K.label + " import পাতা না: " + location.pathname };
       if (!root.jQuery) return { ok: false, sent: false, why: "পাতার jQuery নেই — UMS-এর উত্তর শোনা যাবে না, তাই import করা হয়নি" };
       const p = msg.p;
       const casc = [["#OrganizationId", p.cascade.org, "Organization"], ["#ProgramId", p.cascade.program, "Program"],
@@ -319,7 +393,7 @@
 
       const imp = q("#Import");
       if (!imp) return { ok: false, sent: false, why: "Import বাটন (#Import) পাতায় নেই" };
-      const reviewHeard = hear(/ReviewImportQuestion/i, msg.timeout || 180000);
+      const reviewHeard = hear(K.review, msg.timeout || 180000);
       imp.click();
       const rv = await reviewHeard;
       if (!rv) return { ok: false, sent: false, why: "UMS-এর review কোনো উত্তর দেয়নি" };
@@ -329,7 +403,7 @@
       const save = await waitFor(function () { const b = q("#SaveQuestion"); return b && b.offsetParent !== null ? b : null; }, msg.timeout || 180000);
       if (!save) return { ok: false, sent: false, why: "Review-এর পর Save বাটন আসেনি — review-এ ভুল আছে কিনা পাতায় দেখো" };
       await sleep(500);
-      const saved = hear(/\/ExamMcqWordOnlineQuestion\/ImportQuestion/i, msg.timeout || 180000);
+      const saved = hear(K.save, msg.timeout || 180000);
       save.click();
       const sv = await saved;
       if (!sv) return { ok: false, sent: null, why: "Save-এর পর UMS উত্তর দেয়নি — question গেছে কিনা পাতায় দেখো" };
@@ -374,9 +448,17 @@
     try {
       const o = await openFor(msg, /\/Exam\/ExamWordMcqQuestionSet\/WordSetGenerate/i, "Question Set");
       if (!o.ok) return o;
-      const set = await waitFor(function () { const s = q("#UniqueSet"); return s && [].some.call(s.options, function (x) { return x.value === "1"; }) ? s : null; }, 10000);
-      if (!set) return { ok: false, sent: false, why: "Question Set: Unique Set 1 পাওয়া যায়নি (#UniqueSet)" };
-      selectValue(set, "1");
+      const one = function (sel) { return waitFor(function () { const s = q(sel); return s && [].some.call(s.options, function (x) { return x.value === "1"; }) ? s : null; }, 10000); };
+      if (msg.p.flags.isMcq) {
+        const set = await one("#UniqueSet");
+        if (!set) return { ok: false, sent: false, why: "Question Set: MCQ Unique Set 1 পাওয়া যায়নি (#UniqueSet)" };
+        selectValue(set, "1");
+      }
+      if (msg.p.flags.isWritten || msg.p.flags.isSaq) {
+        const set = await one("#SaqOrOnlineWrittenUniqueSet");
+        if (!set) return { ok: false, sent: false, why: "Question Set: Written Unique Set 1 পাওয়া যায়নি (#SaqOrOnlineWrittenUniqueSet)" };
+        selectValue(set, "1");
+      }
       const n = q("#NumberOfSet");
       if (!n) return { ok: false, sent: false, why: "Number of Set-এর ঘর (#NumberOfSet) পাতায় নেই" };
       setText(n, "1");
@@ -468,5 +550,56 @@
     } catch (e) { return { ok: false, sent: null, why: "Routine-এ সমস্যা: " + (e && e.message || e) }; }
   }
 
-  root.UMSEXAMPAGE = { fill: fill, submit: submit, find: find, importMcq: importMcq, qset: qset, permit: permit, routine: routine, optionByText: optionByText };
+  /* ───────── examiner: /Exam/ExamPermission/Index (Online Written / SAQ) ─────────
+     EXAM V5 searched by the name prefix and clicked the FIRST examiner button of whatever rows came
+     back, and stamped the permission time in the runner's own timezone. Here the button must sit
+     in the one row that carries this exam's full name (or "[code]"), and the time is Dhaka time,
+     handed in by the run (msg.stamp, "YYYY-MM-DD HH:mm"). Success is the row's button turning to
+     "Yes" — the page gives no other answer. */
+  async function examiner(msg) {
+    try {
+      if (!X.canWrite(location.origin)) return { ok: false, sent: false, why: "এই সার্ভারে লেখা চলে না: " + location.origin };
+      if (!/\/Exam\/ExamPermission\/Index/i.test(location.pathname)) return { ok: false, sent: false, why: "Examiner Permission পাতা না: " + location.pathname };
+      if (!root.jQuery) return { ok: false, sent: false, why: "পাতার jQuery নেই — তাই Examiner Permission করা হয়নি" };
+      if (!/^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(String(msg.stamp || ""))) return { ok: false, sent: false, why: "Permission-এর সময় দেওয়া হয়নি" };
+      const nameBox = q("#ExamName"), go = q("#btnSubmit");
+      if (!nameBox || !go) return { ok: false, sent: false, why: "Examiner Permission-এর Exam Name বা Search পাতায় নেই" };
+      setText(nameBox, msg.exam.examName);
+      const heard = hear(/ExamPermission/i, 20000);
+      go.click();
+      await heard;
+      const SEL = 'input.on_exam_permission[data-purpose="1"]';
+      const name = String(msg.exam.examName).replace(/\s+/g, " ").trim(), tag = "[" + String(msg.exam.examCode).trim() + "]";
+      const mine = function () {
+        return [].filter.call(document.querySelectorAll(SEL), function (b) {
+          const tr = b.closest("tr"); const t = tr ? txt(tr) : "";
+          return t.indexOf(name) >= 0 || t.indexOf(tag) >= 0;
+        });
+      };
+      const found = await waitFor(function () { const m = mine(); return m.length ? m : null; }, 10000);
+      if (!found) return { ok: false, sent: false, why: "Examiner Permission-এ এই exam-এর সারি পাওয়া যায়নি (" + name + ")" };
+      if (found.length !== 1) return { ok: false, sent: false, why: "Examiner Permission-এ এই নামে " + found.length + "টা সারি — কোনটা বোঝা যাচ্ছে না" };
+      const btn = found[0];
+      if (btn.value === "Yes") return { ok: true, sent: false, message: "আগে থেকেই Yes" };
+      btn.click();
+      const sw = await waitFor(function () { return q("input.permissionSwitch"); }, 8000);
+      if (!sw) return { ok: false, sent: false, why: "Examiner Permission-এর switch (input.permissionSwitch) আসেনি" };
+      setChecked(sw, true);
+      const when = q("input.evaluation-Permission_datetime");
+      if (when) {
+        try { const pk = root.jQuery(when).data("DateTimePicker"); if (pk && root.moment) pk.date(root.moment(msg.stamp, "YYYY-MM-DD HH:mm")); } catch (e) {}
+        when.value = msg.stamp; fire(when, ["change"]);
+      }
+      const fd = q(".finalData");
+      if (fd) fd.dataset.permissiondate = msg.stamp;
+      const upd = q("button.updatePermissionSubmit");
+      if (!upd) return { ok: false, sent: false, why: "Examiner Permission-এর Update বাটন পাতায় নেই" };
+      upd.click();
+      const yes = await waitFor(function () { return btn.isConnected && btn.value === "Yes" ? true : (mine()[0] && mine()[0].value === "Yes" ? true : null); }, 10000);
+      if (!yes) return { ok: false, sent: null, why: "Examiner Permission পাঠানো হয়েছে, কিন্তু সারির বাটন \"Yes\" হয়নি — পাতায় দেখো" };
+      return { ok: true, sent: true, message: "Yes · " + msg.stamp };
+    } catch (e) { return { ok: false, sent: null, why: "Examiner Permission-এ সমস্যা: " + (e && e.message || e) }; }
+  }
+
+  root.UMSEXAMPAGE = { fill: fill, submit: submit, find: find, importQuestions: importQuestions, qset: qset, permit: permit, examiner: examiner, routine: routine, optionByText: optionByText };
 })(self);

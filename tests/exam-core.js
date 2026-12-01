@@ -210,7 +210,7 @@ const APPJS = read("app.js");
   const ids = E.FIELDS.map((f) => f.id);
   check("every form field is in app.html", ids.every((id) => new RegExp('id="' + id + '"').test(HTML)), ids.filter((id) => !new RegExp('id="' + id + '"').test(HTML)).join(","));
   const sec = HTML.slice(HTML.indexOf('<section id="pgExam"'), HTML.indexOf("</section>", HTML.indexOf('<section id="pgExam"')));
-  const RUN_CONTROLS = ["exDry", "exMcqFile"];   // the run's own switch and question file, not exam parameters
+  const RUN_CONTROLS = ["exDry", "exMcqFile", "exOwFile"];   // the run's own switch and question files, not exam parameters
   const inPage = (sec.match(/<(?:input|select|textarea)[^>]*\sid="([^"]+)"/g) || []).map((m) => m.match(/id="([^"]+)"/)[1]).filter((id) => RUN_CONTROLS.indexOf(id) < 0);
   check("every input on the page is a known field (none is read by nobody)", inPage.length === ids.length && inPage.every((id) => ids.indexOf(id) >= 0), J(inPage.filter((id) => ids.indexOf(id) < 0)));
   check("every field fills a different parameter", new Set(E.FIELDS.map((f) => f.key)).size === E.FIELDS.length);
@@ -272,8 +272,8 @@ const APPJS = read("app.js");
   check("the server is checked before the tab is moved", start.indexOf("canWrite(base)") > 0 && start.indexOf("canWrite(base)") < start.indexOf("ensureTab("));
   check("the page checks the server again before Submit", /canWrite\(location\.origin\)/.test(body(PAGE, "submit")));
   check("the page refuses to Submit when it cannot hear UMS's answer", /if \(!root\.jQuery\) return \{ ok: false, sent: false/.test(body(PAGE, "submit")));
-  check("only the six UMS pages of the flow are opened",
-    (RUN.match(/"\/[A-Z][A-Za-z]+\/[A-Za-z]+\/[A-Za-z]+"/g) || []).sort().join() === ['"/Administration/ExamRoutine/Create"', '"/Exam/ExamMcqQuestionSetPrintPermission/OnlinePermission"', '"/Exam/ExamMcqWordOnlineQuestion/ImportQuestion"', '"/Exam/ExamWordMcqQuestionSet/WordSetGenerate"', '"/Exam/Exams/CreateExam"', '"/Exam/Exams/ExamListForEdit"'].join(),
+  check("only the eight UMS pages of the flow are opened",
+    (RUN.match(/"\/[A-Z][A-Za-z]+\/[A-Za-z]+\/[A-Za-z]+"/g) || []).sort().join() === ['"/Administration/ExamRoutine/Create"', '"/Exam/ExamMcqQuestionSetPrintPermission/OnlinePermission"', '"/Exam/ExamMcqWordOnlineQuestion/ImportQuestion"', '"/Exam/ExamPermission/Index"', '"/Exam/ExamWordMcqQuestionSet/WordSetGenerate"', '"/Exam/Exams/CreateExam"', '"/Exam/Exams/ExamListForEdit"', '"/Exam/OnlineWrittenQuestion/ImportQuestion"'].join(),
     J(RUN.match(/"\/[A-Z][A-Za-z]+\/[A-Za-z]+\/[A-Za-z]+"/g)));
   check("only exam-core and exam-page are injected", /const FILES = \["menus\/exam\/exam-core\.js", "menus\/exam\/exam-page\.js"\]/.test(RUN));
   check("no answer from UMS is 'unsure', not 'failed' and not 'created'", /sent: errs\.length \? false : null/.test(PAGE) && /s\.sent === null \? "unsure"/.test(RUN));
@@ -286,7 +286,7 @@ const APPJS = read("app.js");
   check("…and set on again every time the page opens", /\$\("exDry"\)\.checked = true/.test(UI));
   check("…and never saved", !/exDry[^;]*storage|storage[^;]*exDry/.test(UI) && E.FIELDS.every((f) => f.id !== "exDry"));
   check("a live run asks confirm() first", /if \(!d\) \{[\s\S]*?confirm\(/.test(body(UI, "runClick")));
-  check("only MCQ is run in 14.99.0", /res\.p\.mode !== "mcq"/.test(UI) && /এই version শুধু MCQ/.test(PAGE));
+  check("SAQ is refused until it is built (UI and page)", /if \(res\.p\.flags\.isSaq\) \{ status\(t\("ex_run_no_saq"\)\); return; \}/.test(UI) && /if \(f\.isSaq\) return \{ ok: false/.test(PAGE));
   check("clicks in the page are counted (submit, search, checkboxes)", clicks >= 3);
 }
 
@@ -401,11 +401,11 @@ const docxTests = (async function () {
   const RUN = read("menus/exam/exam-run.js"), PAGE = read("menus/exam/exam-page.js"), UI = read("menus/exam/exam.js");
   const start = RUN.slice(RUN.indexOf("async function start("));
   check("the question file is settled before any server is touched", start.indexOf("questionFile(") > 0 && start.indexOf("questionFile(") < start.indexOf("ensureTab("));
-  check("…and a bad file stops the whole run", /if \(!qf\.ok\) \{[\s\S]*?return;/.test(start));
-  check("import comes only after the exam was found", start.indexOf('"importMcq"') > start.indexOf('"find"') && start.indexOf('"find"') > start.indexOf('"submit"'));
+  check("…and a bad file stops the whole run", /const r = await questionFile\([\s\S]*?if \(!r\.ok\) \{[\s\S]*?return;/.test(start));
+  check("import comes only after the exam was found", start.indexOf('step: "importQuestions"') > start.indexOf('"find"') && start.indexOf('"find"') > start.indexOf('"submit"'));
   check("the generator is reached only at its own address, without cookies", (RUN.match(/fetch\(/g) || []).length === 2 && (RUN.match(/credentials: "omit"/g) || []).length === 2 && /const GEN = "http:\/\/question\.tryasp\.net"/.test(RUN));
   check("the generator's file name is checked before it is used in a URL", /\^\[\\w\.-\]\+\\\.docx\$/.test(RUN));
-  check("import checks the server and the page before anything", /canWrite\(location\.origin\)/.test(PAGE.slice(PAGE.indexOf("async function importMcq"))));
+  check("import checks the server and the page before anything", /canWrite\(location\.origin\)/.test(PAGE.slice(PAGE.indexOf("async function importQuestions"))) && /if \(!K\.page\.test\(location\.pathname\)\)/.test(PAGE));
   check("the exam is picked by its [code] tag and #ExamId is verified", /"\[" \+ String\(exam\.examCode\)/.test(PAGE) && /e\.value === String\(exam\.examId\)/.test(PAGE));
   check("Save is pressed once, only after UMS's review answered", (PAGE.match(/save\.click\(\)/g) || []).length === 1 && PAGE.indexOf("save.click()") > PAGE.indexOf("await reviewHeard"));
   const M = JSON.parse(read("manifest.json"));
@@ -422,9 +422,9 @@ const docxTests = (async function () {
 {
   const RUN = read("menus/exam/exam-run.js"), PAGE = read("menus/exam/exam-page.js");
   const start = RUN.slice(RUN.indexOf("async function start("));
-  check("question set and permission run only after a successful import",
-    start.indexOf('step: "qset"') > start.indexOf('"importMcq"') && start.indexOf('step: "permit"') > start.indexOf('step: "qset"') &&
-    /if \(!im\.ok\) \{[\s\S]*?continue;\s*\}/.test(start));
+  check("question set and permission run only after the imports, in the same stop-on-failure loop",
+    start.indexOf('step: "qset"') > start.lastIndexOf('step: "importQuestions"') && start.indexOf('step: "permit"') > start.indexOf('step: "qset"') &&
+    start.indexOf('step: "importQuestions"') > start.indexOf("const after") && start.indexOf('step: "routine"') < start.indexOf("let stopped"));
   const loop = start.slice(start.indexOf("const after"), start.indexOf("if (stopped)"));
   check("a failed step ends that server's run (no step on top of a failed one)",
     (loop.match(/stopped = true; break;/g) || []).length === 3 && /if \(!g\.ok\) \{[^}]*stopped = true; break; \}/.test(loop) && /if \(!r\.ok\) \{[\s\S]*?stopped = true; break;\s*\}/.test(loop) && /if \(stopped\) \{[\s\S]*?continue; \}/.test(start));
@@ -459,7 +459,77 @@ const docxTests = (async function () {
   check("a window across Dhaka midnight", w1.start === "02/12/2026 12:05 AM" && w1.end === "02/12/2026 12:35 AM", J(w1));
 }
 
-docxTests.then(function () {
+/* ---- 14.103.0: Online Written ---- */
+/* A generator-shaped OW document: one 4-row table per question — [blank | code] · [serial | marks] ·
+   [question bn | en] · [answer bn | en] — `per` questions for EVERY code, as the generator writes. */
+function owDoc(codes, per, mark) {
+  const cell = (t) => "<w:tc><w:p><w:r><w:t xml:space=\"preserve\">" + t + "</w:t></w:r></w:p></w:tc>";
+  const row = (a, b) => "<w:tr>" + cell(a) + cell(b) + "</w:tr>";
+  let body = "";
+  codes.forEach((c) => { for (let i = 1; i <= per; i++) body += "<w:tbl>" + row("", c) + row(String(i), String(mark)) + row("প্রশ্ন " + c + i, "Question " + c + i) + row("উত্তর", "Answer") + "</w:tbl><w:p/>"; });
+  return "<?xml version=\"1.0\"?><w:document xmlns:w=\"x\"><w:body>" + body + "</w:body></w:document>";
+}
+const owTests = docxTests.then(async function () {
+  const vOw = (o) => E.validate(Object.assign({ servers: "4", examType: "live", examMode: "written_only", onlineWrittenSubject: "Physics", onlineWrittenTotalQuestions: 4, onlineWrittenFullMarks: 10, routineDurationMinutes: 60 }, o));
+  const ps = vOw({}).p;
+  check("OW single: 10 marks over 4 questions = 2.5 each", ps.ow.perQuestion === 2.5);
+  check("OW generator request: a whole-number mark, at least 1", D.owRequest(ps).questionMark === 3 && D.owRequest(ps).subjectListEnglish === "Phy" && D.owRequest(ps).questionType === "OW");
+  const raw = await docx(owDoc(["Phy"], 4, 3));
+  check("OW: the generator's rounded marks (3) do not pass as they are", !(await D.checkOw(raw, ps)).ok);
+  const fit = await D.fitOw(raw, ps);
+  const fc = await D.checkOw(fit, ps);
+  check("OW: after fitOw every question carries 2.5 and they add up to 10", fc.ok && fc.count === 4, J(fc));
+  check("OW: too few questions for a subject is refused", await D.fitOw(await docx(owDoc(["Phy"], 3, 3)), ps).then(() => false, () => true));
+
+  const pm = vOw({ onlineWrittenSubjectType: "multiple", onlineWrittenSubjects: "Physics, Chemistry", onlineWrittenSequenceList: "1-2,3-4", onlineWrittenFullMarks: 40 }).p;
+  const fm = await D.fitOw(await docx(owDoc(["Phy", "Chem"], 4, 10)), pm);
+  const mx = new TextDecoder().decode((await D.readZip(fm)).find((x) => x.name === "word/document.xml").data);
+  check("OW multiple: 8 generated, 4 kept — the first 2 of each subject, in plan order", (await D.checkOw(fm, pm)).ok && (mx.match(/<w:tbl>/g) || []).length === 4 && mx.indexOf("Phy1") < mx.indexOf("Phy2") && mx.indexOf("Phy2") < mx.indexOf("Chem1") && !/Phy3|Chem3/.test(mx));
+  check("OW multiple: serials run 1..4 across subjects", /<w:t xml:space="preserve">3<\/w:t>[\s\S]*?Chem1/.test(mx));
+  check("OW: a subject the file lacks is refused", await D.fitOw(await docx(owDoc(["Phy"], 4, 10)), pm).then(() => false, () => true));
+
+  const st = await D.stripEnglish(fm, "ow");
+  const sx = new TextDecoder().decode((await D.readZip(st)).find((x) => x.name === "word/document.xml").data);
+  check("OW strip: English question and answer gone, Bangla and the serial/marks row stay", !/Question Phy|>Answer</.test(sx) && /প্রশ্ন Phy1/.test(sx) && />উত্তর</.test(sx) && (await D.checkOw(st, pm)).ok);
+  const mcqAfter = new TextDecoder().decode((await D.readZip(await D.stripEnglish(await docx(genDoc(["Phy"]))))).find((x) => x.name === "word/document.xml").data);
+  check("MCQ strip unchanged by the OW work: answer row kept", />a<\/w:t>[\s\S]*?>1</.test(mcqAfter) && !/Explanation/.test(mcqAfter));
+  /* The 14.100.0 bug: an option written the same in both columns ("6, 6", as the generator's own
+     file has) emptied the BANGLA cell, because replace() hit the first equal cell. */
+  const same = genDoc(["Phy"]).replace(/>ক<\/w:t>/, ">6, 6</w:t>").replace(/>A<\/w:t>/, ">6, 6</w:t>");
+  const sameX = new TextDecoder().decode((await D.readZip(await D.stripEnglish(await docx(same)))).find((x) => x.name === "word/document.xml").data);
+  const optRow = (sameX.match(/<w:tr>[\s\S]*?<\/w:tr>/g) || [])[2] || "";
+  const optCells = optRow.match(/<w:tc>[\s\S]*?<\/w:tc>/g) || [];
+  check("strip: an option equal in both columns keeps its Bangla cell, empties the English one", /6, 6/.test(optCells[0] || "") && !/6, 6/.test(optCells[1] || ""), optRow.slice(0, 200));
+});
+{
+  const RUN = read("menus/exam/exam-run.js"), PAGE = read("menus/exam/exam-page.js"), UI = read("menus/exam/exam.js");
+  const start = RUN.slice(RUN.indexOf("async function start("));
+  check("fmtStamp: Dhaka time, the picker's format", E.fmtStamp(Date.UTC(2026, 11, 1, 18, 30, 0)) === "2026-12-02 00:30");
+  check("OW file: fitted, then checked, then (Bangla) stripped and checked again", (function () {
+    const q = RUN.slice(RUN.indexOf("async function questionFile"), RUN.indexOf("async function start("));
+    return q.indexOf("fitOw") > 0 && q.indexOf("fitOw") < q.indexOf("K.check(D, bytes, p)") && /stripEnglish\(bytes, kind\)/.test(q);
+  })());
+  check("both files are settled before any server", start.indexOf("questionFile(") < start.indexOf("ensureTab("));
+  check("OW steps only for an OW exam: its import and the examiner permission", /p\.flags\.isWritten \? \[\{ path: IMPORT_OW/.test(start) && /p\.flags\.isWritten \? \[\{ path: EXAMINER/.test(start));
+  check("examiner permission comes after the online permission and before the routine",
+    start.indexOf("EXAMINER") > start.indexOf("PERMIT, step") && start.indexOf("EXAMINER") < start.indexOf("ROUTINE, step"));
+  check("examiner time is Dhaka time, made by the run at that step", /if \(a\.step === "examiner"\) msg\.stamp = X\(\)\.fmtStamp\(Date\.now\(\)\)/.test(start));
+  const EX = PAGE.slice(PAGE.indexOf("async function examiner("), PAGE.indexOf("root.UMSEXAMPAGE ="));
+  check("examiner: server, address and jQuery first", /canWrite\(location\.origin\)/.test(EX) && /\\\/Exam\\\/ExamPermission\\\/Index/.test(EX) && /!root\.jQuery/.test(EX));
+  check("examiner: only the row carrying this exam's name or [code], and exactly one (EXAM V5 took .first())", /found\.length !== 1/.test(EX) && /closest\("tr"\)/.test(EX) && !/\.first\(\)|\[0\]\.click|querySelector\('input\.on_exam_permission/.test(EX));
+  check("examiner: no local time in the page", !/new Date|getHours|getFullYear/.test(EX));
+  check("examiner: not turning 'Yes' is 'unsure', not success", /sent: null, why: "Examiner Permission পাঠানো হয়েছে/.test(EX));
+  const FO = PAGE.slice(PAGE.indexOf("async function fillOw("), PAGE.indexOf("async function fill("));
+  check("OW fill: a zero hour/minute is left blank", /setText\(dh, X\.blankIfZero\(d\.h\)\); setText\(dm, X\.blankIfZero\(d\.m\)\)/.test(FO));
+  check("OW fill: upload type by its radio value, refused if absent", /input\[name="onlineWrittenScriptUploadType"\]\[value="' \+ o\.uploadType/.test(FO) && /if \(!radio\) return/.test(FO));
+  check("OW fill: multiple rows carry each subject's marks", /onlineWrittenMarksPerSubject", s\.marks/.test(FO));
+  check("fill ticks exactly the exam's sections", /"#mcqExamType": f\.isMcq, "#onlineWrittenExamType": f\.isWritten, "#saqExamType": false/.test(PAGE));
+  check("question set: the written unique set for an OW exam", /if \(msg\.p\.flags\.isWritten \|\| msg\.p\.flags\.isSaq\)[\s\S]*?#SaqOrOnlineWrittenUniqueSet/.test(PAGE));
+  check("import: per-kind page and answers, unknown kind refused", /ow: \{ page: \/\\\/Exam\\\/OnlineWrittenQuestion\\\/ImportQuestion\/i/.test(PAGE) && /if \(!K\) return/.test(PAGE));
+  check("the generator permission is asked when ANY section lacks its own file", /const needGen = \(res\.p\.flags\.isMcq && !files\.mcq\) \|\| \(res\.p\.flags\.isWritten && !files\.ow\)/.test(UI));
+}
+
+owTests.then(function () {
   console.log(fail ? "\n" + fail + " FAILED" : "\nসব ঠিক আছে");
   process.exit(fail ? 1 : 0);
 }, function (e) { console.log("FAIL  the docx tests threw: " + ((e && e.stack) || e)); process.exit(1); });
