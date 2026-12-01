@@ -165,16 +165,24 @@
     render();
     if (!res.ok) { status(t("ex_run_fix")); return; }
     if (res.p.mode !== "mcq") { status(t("ex_run_mcq_only")); return; }
+    /* The question file: the user's own, or the generator — whose (plain http) host permission is
+       optional and asked for here, inside the click, before anything is awaited. */
+    const fileEl = $("exMcqFile"), file = fileEl && fileEl.files && fileEl.files[0] ? fileEl.files[0] : null;
+    let perm = Promise.resolve(true);
+    if (!file) { try { perm = chrome.permissions.request({ origins: ["http://question.tryasp.net/*"] }); } catch (e) { perm = Promise.resolve(false); } }
     const d = dry();
     if (!d) {
       const list = res.p.servers.map(function (s) { return s.base; }).join(", ");
       if (!confirm(t("ex_confirm").replace("{servers}", lit(list)))) { status(t("ex_run_cancelled")); return; }
     }
+    let granted = false;
+    try { granted = await perm; } catch (e) { granted = false; }
+    if (!granted) { status(t("ex_perm_no")); return; }
     rows = []; paintResults();
     const box = $("exLog"); if (box) box.innerHTML = "";
     status(t(d ? "ex_running_dry" : "ex_running_live"));
     const started = A.examRun.start({
-      p: res.p, dry: d, show: showMode, log: logLine,
+      p: res.p, dry: d, show: showMode, file: file, log: logLine,
       result: function (r) { rows.push(r); paintResults(); }
     });
     paintRun();

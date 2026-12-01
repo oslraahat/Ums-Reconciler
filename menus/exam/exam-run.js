@@ -5,7 +5,10 @@
  *   1. open /Exam/Exams/CreateExam and fill it (exam-page fill) — nothing sent;
  *   2. dry run: stop here, the filled form stays on screen to be read;
  *   3. otherwise press Submit ONCE (exam-page submit) — the only write;
- *   4. open /Exam/Exams/ExamListForEdit and find the exam by this run's name (exam-page find).
+ *   4. open /Exam/Exams/ExamListForEdit and find the exam by this run's name (exam-page find);
+ *   5. open the MCQ import page and import the question file (exam-page importMcq).
+ * Before any server: the question file is fetched (or the user's own is read) and held to the
+ * exam, so no exam is created for questions that do not fit it — in a dry run too.
  *
  * Only ums.osl.team / ums-N.osl.team (exam-core canWrite), checked before the tab is moved and
  * again inside the page before Submit. Runs from the app page rather than background.js: the tab
@@ -16,7 +19,7 @@
   var A = self.APP || (self.APP = {});
   const X = function () { return self.UMSEXAM; };
   const FILES = ["menus/exam/exam-core.js", "menus/exam/exam-page.js"];
-  const CREATE = "/Exam/Exams/CreateExam", LIST = "/Exam/Exams/ExamListForEdit";
+  const CREATE = "/Exam/Exams/CreateExam", LIST = "/Exam/Exams/ExamListForEdit", IMPORT = "/Exam/ExamMcqWordOnlineQuestion/ImportQuestion";
   const sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
 
   let tab = { tabId: null, winId: null };
@@ -70,13 +73,63 @@
     return (res && res[0] && res[0].result) || { ok: false, why: "পাতা " + Math.round(ms / 1000) + " সেকেন্ডে কোনো উত্তর দেয়নি" };
   }
 
-  /* opts: { p (validate().p), dry, show, log(kind, text), result(row) } → resolves when done */
+  /* ───────── the MCQ question file ─────────
+     From the user's own .docx, or from the question generator (http://question.tryasp.net — plain
+     http, an optional host permission asked for when Run is pressed). Either way it is held to the
+     exam (exam-docx checkMcq) before anything is created, and a Bangla-only exam has its English
+     column emptied and is checked again. One file serves every server of the run. */
+  const GEN = "http://question.tryasp.net";
+  const MAX_BYTES = 20 * 1024 * 1024;
+  async function questionFile(p, file, log) {
+    const D = self.UMSEXAMDOCX;
+    let bytes, fileName;
+    if (file) {
+      if (!/\.docx$/i.test(file.name)) return { ok: false, why: "শুধু .docx file চলবে: " + file.name };
+      if (file.size > MAX_BYTES) return { ok: false, why: "File 20 MB-এর বেশি" };
+      bytes = new Uint8Array(await file.arrayBuffer()); fileName = file.name;
+      log("info", "Question file: " + file.name + " (নিজের)");
+    } else {
+      log("info", "Question generator থেকে MCQ file আনছি…");
+      let j;
+      try {
+        const r = await fetch(GEN + "/api/QuestionGenerator/generate-mcq", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(D.mcqRequest(p)), credentials: "omit" });
+        j = await r.json();
+      } catch (e) { return { ok: false, why: "Question generator-এ পৌঁছানো গেল না: " + (e && e.message || e) }; }
+      if (!j || j.success !== true) return { ok: false, why: "Question generator: " + ((j && j.message) || "উত্তর বোঝা গেল না") };
+      fileName = String(j.fileName || (j.files && j.files[0]) || "");
+      if (!/^[\w.-]+\.docx$/.test(fileName)) return { ok: false, why: "Question generator অচেনা file নাম দিয়েছে: " + fileName.slice(0, 80) };
+      const dl = await fetch(GEN + "/api/QuestionGenerator/download/" + encodeURIComponent(fileName), { credentials: "omit" });
+      if (!dl.ok) return { ok: false, why: "Question file নামানো গেল না: HTTP " + dl.status };
+      bytes = new Uint8Array(await dl.arrayBuffer());
+      if (bytes.length > MAX_BYTES) return { ok: false, why: "Question file 20 MB-এর বেশি" };
+      log("info", "Question file: " + fileName + " (" + Math.round(bytes.length / 1024) + " KB)");
+    }
+    let c = await D.checkMcq(bytes, p);
+    if (!c.ok) return { ok: false, why: "Question file exam-এর সাথে মেলে না: " + c.why };
+    if (p.version === "bangla") {
+      try { bytes = await D.stripEnglish(bytes); } catch (e) { return { ok: false, why: "English মোছা গেল না: " + e.message }; }
+      c = await D.checkMcq(bytes, p);
+      if (!c.ok) return { ok: false, why: "English মোছার পরে file ভেঙেছে: " + c.why };
+      log("mut", "  শুধু Bangla: English column মুছে দেওয়া হয়েছে");
+    }
+    log("ok", "Question file ঠিক আছে: " + c.count + "টা প্রশ্ন, subject " + Array.from(new Set(c.codes)).join(", "));
+    return { ok: true, b64: D.toBase64(bytes), fileName: fileName };
+  }
+
+  /* opts: { p (validate().p), dry, show, file (File|null), log(kind, text), result(row) } → resolves when done */
   async function start(opts) {
     if (state) return;
     state = { stop: false };
     const p = opts.p, log = opts.log, name = X().examPrefix(Date.now(), p);
     log("info", (opts.dry ? "🔍 মহড়া" : "▶ আসল run") + " · নাম: " + name);
     try {
+      /* The questions first: no exam is created for a file that is not right. */
+      const qf = await questionFile(p, opts.file || null, log);
+      if (!qf.ok) {
+        log("no", qf.why);
+        p.servers.forEach(function (sv) { opts.result({ server: sv.server, base: sv.base, name: name, status: "fail", why: qf.why }); });
+        return;
+      }
       for (let i = 0; i < p.servers.length; i++) {
         const sv = p.servers[i], base = sv.base;
         const row = { server: sv.server, base: base, name: name, status: "fail", why: "" };
@@ -112,8 +165,21 @@
         if (!g.ok) { row.status = "unsure"; row.why = "তৈরি হয়েছে, কিন্তু exam list খোলা গেল না: " + g.why; opts.result(row); continue; }
         const fd = await step(tabId, "find", { p: p, name: name }, 60000);
         if (!fd.ok) { row.status = "unsure"; row.why = "তৈরি হয়েছে, কিন্তু list-এ খুঁজে পাওয়া গেল না: " + fd.why; log("warn", base + " · " + row.why); opts.result(row); continue; }
-        row.status = "done"; row.exam = fd.exam; row.why = "Exam Id " + fd.exam.examId + " · Code " + fd.exam.examCode;
-        log("ok", base + " · " + row.why);
+        row.exam = fd.exam;
+        const made = "Exam Id " + fd.exam.examId + " · Code " + fd.exam.examCode;
+        log("ok", base + " · " + made);
+
+        log("info", base + " · MCQ question import");
+        g = await go(tabId, base, IMPORT);
+        if (!g.ok) { row.why = made + " · কিন্তু import পাতা খোলা গেল না: " + g.why; log("no", base + " · " + row.why); opts.result(row); continue; }
+        const im = await step(tabId, "importMcq", { p: p, exam: fd.exam, b64: qf.b64, fileName: qf.fileName, timeout: 180000 }, 400000);
+        if (!im.ok) {
+          row.status = im.sent === null ? "unsure" : "fail";
+          row.why = made + " · কিন্তু question import " + (row.status === "unsure" ? "অনিশ্চিত: " : "হয়নি: ") + im.why;
+          log(row.status === "unsure" ? "warn" : "no", base + " · " + row.why); opts.result(row); continue;
+        }
+        row.status = "done"; row.why = made + " · MCQ question import হয়েছে";
+        log("ok", base + " · question import হয়েছে" + (im.message ? " (" + im.message + ")" : ""));
         opts.result(row);
       }
     } catch (e) {

@@ -1,10 +1,12 @@
 /* Exam Create — the steps that run INSIDE a UMS page (injected with exam-core.js by exam-run.js).
  *
- * Three steps, each answering { ok, why?, … } and never throwing:
+ * Four steps, each answering { ok, why?, … } and never throwing:
  *   fill(msg)     on /Exam/Exams/CreateExam — the cascade, the MCQ settings, the name. Sends nothing.
- *   submit()      presses the form's own Submit once and reads UMS's answer. The ONLY step that writes.
+ *   submit()      presses the form's own Submit once and reads UMS's answer. Writes the exam.
  *   find(msg)     on /Exam/Exams/ExamListForEdit — searches this run's name, picks the one row
  *                 that carries it (exam-core pickCreatedExam). Read only.
+ *   importMcq(msg) on /Exam/ExamMcqWordOnlineQuestion/ImportQuestion — picks the exam by its [code],
+ *                 attaches the checked .docx, Import (UMS's review), then Save once. Writes questions.
  *
  * Selectors are EXAM V5's (qa.osl.team/PlaywrightScripts/Details/44), which runs against these
  * pages today. Where EXAM V5 guessed — the first option when a name did not match — this refuses:
@@ -259,5 +261,77 @@
     } catch (e) { return { ok: false, why: "Exam খুঁজতে গিয়ে সমস্যা: " + (e && e.message || e) }; }
   }
 
-  root.UMSEXAMPAGE = { fill: fill, submit: submit, find: find, optionByText: optionByText };
+  /* ───────── importMcq: /Exam/ExamMcqWordOnlineQuestion/ImportQuestion ───────── */
+  /* The exam is chosen through the page's own typeahead — its click is what sets #ExamId and loads
+     #UniqueSet — and the row is picked by its "[code]" tag, never by a loose text match. Then the
+     file goes in, Import (UMS's review) and, only if that passed, Save once. */
+  async function pickExam(exam) {
+    const box = q("#ExamCode");
+    if (!box) return { ok: false, why: "Exam Code-এর ঘর (#ExamCode) পাতায় নেই" };
+    const tag = "[" + String(exam.examCode).trim() + "]";
+    const rowsSel = "ul.typeahead.dropdown-menu li a, .tt-menu .tt-suggestion";
+    const visible = function () { return [].filter.call(document.querySelectorAll(rowsSel), function (el) { return el.offsetParent !== null; }); };
+    box.focus();
+    box.value = String(exam.examName);
+    fire(box, ["input", "keyup"]);
+    const row = await waitFor(function () { return visible().find(function (el) { return txt(el).indexOf(tag) === 0; }) || null; }, 10000);
+    if (!row) return { ok: false, why: "Exam typeahead-এ " + tag + " আসেনি। এসেছে: " + visible().map(txt).join(" | ").slice(0, 300) };
+    row.dispatchEvent(new MouseEvent("mouseenter", { bubbles: true }));
+    row.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    row.click();
+    const id = await waitFor(function () { const e = q("#ExamId"); return e && e.value === String(exam.examId) ? e.value : null; }, 8000);
+    if (!id) return { ok: false, why: tag + " বাছার পরেও #ExamId = " + ((q("#ExamId") || {}).value || "(খালি)") + ", হওয়ার কথা " + exam.examId };
+    return { ok: true };
+  }
+  async function importMcq(msg) {
+    try {
+      if (!X.canWrite(location.origin)) return { ok: false, sent: false, why: "এই সার্ভারে লেখা চলে না: " + location.origin };
+      if (!/\/Exam\/ExamMcqWordOnlineQuestion\/ImportQuestion/i.test(location.pathname)) return { ok: false, sent: false, why: "MCQ import পাতা না: " + location.pathname };
+      if (!root.jQuery) return { ok: false, sent: false, why: "পাতার jQuery নেই — UMS-এর উত্তর শোনা যাবে না, তাই import করা হয়নি" };
+      const p = msg.p;
+      const casc = [["#OrganizationId", p.cascade.org, "Organization"], ["#ProgramId", p.cascade.program, "Program"],
+        ["#SessionId", p.cascade.session, "Session"], ["#CourseId", p.cascade.course, "Course"]];
+      for (let i = 0; i < casc.length; i++) {
+        if (!q(casc[i][0])) continue;
+        const r = await pickCascade(casc[i][0], casc[i][1], casc[i][2]);
+        if (!r.ok) return Object.assign({ sent: false }, r);
+      }
+      const ex = await pickExam(msg.exam);
+      if (!ex.ok) return Object.assign({ sent: false }, ex);
+      const set = await waitFor(function () { const s = q("#UniqueSet"); return s && [].some.call(s.options, function (o) { return o.value === "1"; }) ? s : null; }, 10000);
+      if (!set) return { ok: false, sent: false, why: "Unique Set 1 পাওয়া যায়নি (#UniqueSet)" };
+      selectValue(set, "1");
+
+      const input = q("#Docx");
+      if (!input) return { ok: false, sent: false, why: "File-এর ঘর (#Docx) পাতায় নেই" };
+      const bin = atob(msg.b64), bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const dt = new DataTransfer();
+      dt.items.add(new File([bytes], msg.fileName, { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" }));
+      input.files = dt.files;
+      fire(input, ["change"]);
+      if (!input.files.length) return { ok: false, sent: false, why: "File ঘরে বসানো গেল না" };
+
+      const imp = q("#Import");
+      if (!imp) return { ok: false, sent: false, why: "Import বাটন (#Import) পাতায় নেই" };
+      const reviewHeard = hear(/ReviewImportQuestion/i, msg.timeout || 180000);
+      imp.click();
+      const rv = await reviewHeard;
+      if (!rv) return { ok: false, sent: false, why: "UMS-এর review কোনো উত্তর দেয়নি" };
+      if (rv.status >= 400 || (rv.json && Object.prototype.hasOwnProperty.call(rv.json, "IsSuccess") && rv.json.IsSuccess !== true)) {
+        return { ok: false, sent: false, why: "UMS review আপত্তি করেছে: " + ((rv.json && rv.json.Message) || ("HTTP " + rv.status + " " + rv.text)) };
+      }
+      const save = await waitFor(function () { const b = q("#SaveQuestion"); return b && b.offsetParent !== null ? b : null; }, msg.timeout || 180000);
+      if (!save) return { ok: false, sent: false, why: "Review-এর পর Save বাটন আসেনি — review-এ ভুল আছে কিনা পাতায় দেখো" };
+      await sleep(500);
+      const saved = hear(/\/ExamMcqWordOnlineQuestion\/ImportQuestion/i, msg.timeout || 180000);
+      save.click();
+      const sv = await saved;
+      if (!sv) return { ok: false, sent: null, why: "Save-এর পর UMS উত্তর দেয়নি — question গেছে কিনা পাতায় দেখো" };
+      if (X.isSuccess(sv.json)) return { ok: true, sent: true, message: (sv.json && sv.json.Message) || "" };
+      return { ok: false, sent: true, why: "UMS: " + ((sv.json && sv.json.Message) || ("HTTP " + sv.status + " " + sv.text)) };
+    } catch (e) { return { ok: false, sent: null, why: "Import-এ সমস্যা: " + (e && e.message || e) }; }
+  }
+
+  root.UMSEXAMPAGE = { fill: fill, submit: submit, find: find, importMcq: importMcq, optionByText: optionByText };
 })(self);

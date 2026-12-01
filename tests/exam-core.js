@@ -210,7 +210,7 @@ const APPJS = read("app.js");
   const ids = E.FIELDS.map((f) => f.id);
   check("every form field is in app.html", ids.every((id) => new RegExp('id="' + id + '"').test(HTML)), ids.filter((id) => !new RegExp('id="' + id + '"').test(HTML)).join(","));
   const sec = HTML.slice(HTML.indexOf('<section id="pgExam"'), HTML.indexOf("</section>", HTML.indexOf('<section id="pgExam"')));
-  const RUN_CONTROLS = ["exDry"];   // the run's own switch, not an exam parameter
+  const RUN_CONTROLS = ["exDry", "exMcqFile"];   // the run's own switch and question file, not exam parameters
   const inPage = (sec.match(/<(?:input|select|textarea)[^>]*\sid="([^"]+)"/g) || []).map((m) => m.match(/id="([^"]+)"/)[1]).filter((id) => RUN_CONTROLS.indexOf(id) < 0);
   check("every input on the page is a known field (none is read by nobody)", inPage.length === ids.length && inPage.every((id) => ids.indexOf(id) >= 0), J(inPage.filter((id) => ids.indexOf(id) < 0)));
   check("every field fills a different parameter", new Set(E.FIELDS.map((f) => f.key)).size === E.FIELDS.length);
@@ -272,7 +272,9 @@ const APPJS = read("app.js");
   check("the server is checked before the tab is moved", start.indexOf("canWrite(base)") > 0 && start.indexOf("canWrite(base)") < start.indexOf("ensureTab("));
   check("the page checks the server again before Submit", /canWrite\(location\.origin\)/.test(body(PAGE, "submit")));
   check("the page refuses to Submit when it cannot hear UMS's answer", /if \(!root\.jQuery\) return \{ ok: false, sent: false/.test(body(PAGE, "submit")));
-  check("only Create Exam and the exam list are opened", (RUN.match(/"\/Exam\/Exams\/[A-Za-z]+"/g) || []).sort().join() === ['"/Exam/Exams/CreateExam"', '"/Exam/Exams/ExamListForEdit"'].join());
+  check("only Create Exam, the exam list and the MCQ import page are opened",
+    (RUN.match(/"\/Exam\/[A-Za-z]+\/[A-Za-z]+"/g) || []).sort().join() === ['"/Exam/ExamMcqWordOnlineQuestion/ImportQuestion"', '"/Exam/Exams/CreateExam"', '"/Exam/Exams/ExamListForEdit"'].join(),
+    J(RUN.match(/"\/Exam\/[A-Za-z]+\/[A-Za-z]+"/g)));
   check("only exam-core and exam-page are injected", /const FILES = \["menus\/exam\/exam-core\.js", "menus\/exam\/exam-page\.js"\]/.test(RUN));
   check("no answer from UMS is 'unsure', not 'failed' and not 'created'", /sent: errs\.length \? false : null/.test(PAGE) && /s\.sent === null \? "unsure"/.test(RUN));
   check("the exam is found by this run's name (pickCreatedExam), not row 0", /pickCreatedExam\(rows, msg\.name\)/.test(PAGE) && !/rows\[0\]|exams\[0\]/.test(PAGE));
@@ -343,5 +345,80 @@ const APPJS = read("app.js");
   check("multiple Online Written shows its subject table", multi.last.ok && /Online Written subjects/.test(multi.els.exPreview.innerHTML) && /Chem/.test(multi.els.exPreview.innerHTML), J(multi.last.errors));
 }
 
-console.log(fail ? "\n" + fail + " FAILED" : "\nসব ঠিক আছে");
-process.exit(fail ? 1 : 0);
+/* ---- 14.100.0: the question file, and its import ---- */
+const g3 = { UMSEXAM: E };
+new Function("self", read("menus/exam/exam-docx.js"))(g3);
+const D = g3.UMSEXAMDOCX;
+/* A generator-shaped document: one 8-row table per question, Bangla | English. */
+function genDoc(codes, opts) {
+  const o = opts || {};
+  const cell = (t) => "<w:tc><w:tcPr/><w:p><w:r><w:t xml:space=\"preserve\">" + t + "</w:t></w:r></w:p></w:tc>";
+  const row = (a, b) => "<w:tr>" + cell(a) + cell(b) + "</w:tr>";
+  const body = codes.map((c, i) => "<w:tbl><w:tblPr/>" +
+    row(String(o.numbers ? o.numbers[i] : i + 1), c) + row("প্রশ্ন " + (i + 1), "Question " + (i + 1)) +
+    row("ক", "A") + row("খ", "B") + row("গ", "C") + row("ঘ", "D") + row("ব্যাখ্যা", "Explanation") + row("a", "1") +
+    (o.rows === 7 ? "" : "") + "</w:tbl><w:p/>").join("");
+  return "<?xml version=\"1.0\"?><w:document xmlns:w=\"x\"><w:body>" + body + "</w:body></w:document>";
+}
+async function docx(xml) {
+  const enc = new TextEncoder();
+  return D.writeZip([{ name: "[Content_Types].xml", data: enc.encode("<Types/>") }, { name: "word/document.xml", data: enc.encode(xml) }]);
+}
+const docxTests = (async function () {
+  check("crc32 of \"123456789\" is the standard check value", D.crc32(new TextEncoder().encode("123456789")) === 0xCBF43926);
+  const z = await docx("<a>হ্যালো</a>");
+  const back = await D.readZip(z);
+  check("zip round trip, Bengali intact", back.length === 2 && new TextDecoder().decode(back[1].data) === "<a>হ্যালো</a>" && back[1].name === "word/document.xml");
+  check("zip: the file starts PK", z[0] === 0x50 && z[1] === 0x4b);
+  let refused = false; try { await D.readZip(new TextEncoder().encode("not a zip at all, just text...")); } catch (e) { refused = true; }
+  check("a file that is not a zip is refused", refused);
+
+  const p3 = E.validate({ servers: "4", examType: "live", examMode: "mcq", mcqSubject: "Physics", totalQuestions: 3, durationMinutes: 10 }).p;
+  const ok = await D.checkMcq(await docx(genDoc(["Phy", "Phy", "Phy"])), p3);
+  check("a matching file passes", ok.ok && ok.count === 3, J(ok));
+  check("too few questions refused", !(await D.checkMcq(await docx(genDoc(["Phy", "Phy"])), p3)).ok);
+  check("wrong subject refused", !(await D.checkMcq(await docx(genDoc(["Phy", "Chem", "Phy"])), p3)).ok);
+  check("out-of-order numbers refused", !(await D.checkMcq(await docx(genDoc(["Phy", "Phy", "Phy"], { numbers: [1, 3, 2] })), p3)).ok);
+  const pSeq = E.validate({ servers: "4", examType: "live", examMode: "mcq", mcqSubject: "Physics", totalQuestions: 3, sequenceList: "1,3,5", durationMinutes: 10 }).p;
+  check("a custom single sequence may number its own way", (await D.checkMcq(await docx(genDoc(["Phy", "Phy", "Phy"], { numbers: [1, 3, 5] })), pSeq)).ok);
+  check("a broken file is refused, not thrown", !(await D.checkMcq(new Uint8Array([80, 75, 1, 2]), p3)).ok);
+
+  const pm = E.validate({ servers: "4", examType: "live", examMode: "mcq", mcqSubjectType: "multiple", mcqSubjects: "Physics, Chemistry", mcqSequenceList: "1-2,3-4", durationMinutes: 10 }).p;
+  check("multiple: each range carries its subject", (await D.checkMcq(await docx(genDoc(["Phy", "Phy", "Chem", "Chem"])), pm)).ok);
+  check("multiple: a question in the wrong range refused", !(await D.checkMcq(await docx(genDoc(["Phy", "Chem", "Chem", "Chem"])), pm)).ok);
+  check("generator request, single", J(D.mcqRequest(p3)) === J({ questionNumber: 3, subjectList: "Phy", sequenceList: "1-3", includeAnswerTags: false, multiSet: false, setCount: 2 }));
+  check("generator request, multiple", D.mcqRequest(pm).subjectList === "Phy,Chem" && D.mcqRequest(pm).sequenceList === "1-2,3-4");
+
+  const stripped = await D.stripEnglish(await docx(genDoc(["Phy", "Phy"])));
+  const xml = new TextDecoder().decode((await D.readZip(stripped)).find((x) => x.name === "word/document.xml").data);
+  check("strip: the English question, options and explanation are gone", !/Question 1|>A<|>B<|>C<|>D<|Explanation/.test(xml), xml.slice(0, 300));
+  check("strip: Bangla, the number/subject row and the answer row stay", /প্রশ্ন 1/.test(xml) && />ক</.test(xml) && />Phy</.test(xml) && />a<\/w:t>[\s\S]*?>1</.test(xml));
+  check("strip: the file still passes the check", (await D.checkMcq(stripped, E.validate({ servers: "4", examType: "live", examMode: "mcq", mcqSubject: "Physics", totalQuestions: 2, durationMinutes: 10 }).p)).ok);
+  check("base64 round trip", Buffer.from(D.toBase64(z), "base64").equals(Buffer.from(z)));
+})();
+
+{
+  const RUN = read("menus/exam/exam-run.js"), PAGE = read("menus/exam/exam-page.js"), UI = read("menus/exam/exam.js");
+  const start = RUN.slice(RUN.indexOf("async function start("));
+  check("the question file is settled before any server is touched", start.indexOf("questionFile(") > 0 && start.indexOf("questionFile(") < start.indexOf("ensureTab("));
+  check("…and a bad file stops the whole run", /if \(!qf\.ok\) \{[\s\S]*?return;/.test(start));
+  check("import comes only after the exam was found", start.indexOf('"importMcq"') > start.indexOf('"find"') && start.indexOf('"find"') > start.indexOf('"submit"'));
+  check("the generator is reached only at its own address, without cookies", (RUN.match(/fetch\(/g) || []).length === 2 && (RUN.match(/credentials: "omit"/g) || []).length === 2 && /const GEN = "http:\/\/question\.tryasp\.net"/.test(RUN));
+  check("the generator's file name is checked before it is used in a URL", /\^\[\\w\.-\]\+\\\.docx\$/.test(RUN));
+  check("import checks the server and the page before anything", /canWrite\(location\.origin\)/.test(PAGE.slice(PAGE.indexOf("async function importMcq"))));
+  check("the exam is picked by its [code] tag and #ExamId is verified", /"\[" \+ String\(exam\.examCode\)/.test(PAGE) && /e\.value === String\(exam\.examId\)/.test(PAGE));
+  check("Save is pressed once, only after UMS's review answered", (PAGE.match(/save\.click\(\)/g) || []).length === 1 && PAGE.indexOf("save.click()") > PAGE.indexOf("await reviewHeard"));
+  const M = JSON.parse(read("manifest.json"));
+  check("the generator is an OPTIONAL host permission, nothing else added", J(M.optional_host_permissions) === J(["http://question.tryasp.net/*"]) && !(M.host_permissions || []).some((h) => /tryasp/.test(h)));
+  check("the permission is asked for inside the click, before anything is awaited", (function () {
+    const b = UI.slice(UI.indexOf("async function runClick"));
+    const iReq = b.indexOf("chrome.permissions.request"), iAwait = b.indexOf("await ");
+    return iReq > 0 && iReq < iAwait;
+  })());
+  check("exam-docx.js loads before exam-run.js", HTML.indexOf('src="menus/exam/exam-docx.js"') > 0 && HTML.indexOf('src="menus/exam/exam-docx.js"') < HTML.indexOf('src="menus/exam/exam-run.js"'));
+}
+
+docxTests.then(function () {
+  console.log(fail ? "\n" + fail + " FAILED" : "\nসব ঠিক আছে");
+  process.exit(fail ? 1 : 0);
+}, function (e) { console.log("FAIL  the docx tests threw: " + ((e && e.stack) || e)); process.exit(1); });
