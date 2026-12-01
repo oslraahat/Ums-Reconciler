@@ -10,6 +10,8 @@
  *   qset(msg)     on /Exam/ExamWordMcqQuestionSet/WordSetGenerate — one question set. Writes.
  *   permit(msg)   on /Exam/ExamMcqQuestionSetPrintPermission/OnlinePermission — online permission,
  *                 results "After Submit the Exam". Writes.
+ *   routine(msg)  on /Administration/ExamRoutine/Create — platform, window, the exam as a row,
+ *                 Create & Publish once. Writes the routine students see.
  *
  * Selectors are EXAM V5's (qa.osl.team/PlaywrightScripts/Details/44), which runs against these
  * pages today. Where EXAM V5 guessed — the first option when a name did not match — this refuses:
@@ -401,5 +403,70 @@
     } catch (e) { return { ok: false, sent: null, why: "Online Permission-এ সমস্যা: " + (e && e.message || e) }; }
   }
 
-  root.UMSEXAMPAGE = { fill: fill, submit: submit, find: find, importMcq: importMcq, qset: qset, permit: permit, optionByText: optionByText };
+  /* ───────── routine: /Administration/ExamRoutine/Create ───────── */
+  /* Platform, the window (Dhaka time, worked out by the run at this very step), the exam added as a
+     row through the page's own modal — picked by [code], every unique set ticked — then Create &
+     Publish once. EXAM V5 read the publish answer as `Issuccess` only; exam-core isSuccess reads
+     either spelling, and anything not literally true is not a success. */
+  function isShown(el) { return !!el && el.offsetParent !== null && getComputedStyle(el).visibility !== "hidden"; }
+  async function routine(msg) {
+    try {
+      if (!X.canWrite(location.origin)) return { ok: false, sent: false, why: "এই সার্ভারে লেখা চলে না: " + location.origin };
+      if (!/\/Administration\/ExamRoutine\/Create/i.test(location.pathname)) return { ok: false, sent: false, why: "Routine পাতা না: " + location.pathname };
+      if (!root.jQuery) return { ok: false, sent: false, why: "পাতার jQuery নেই — UMS-এর উত্তর শোনা যাবে না, তাই routine করা হয়নি" };
+      const p = msg.p, w = msg.window;
+      if (!w || !w.start || !w.end) return { ok: false, sent: false, why: "Routine-এর সময় দেওয়া হয়নি" };
+
+      const plat = q("#ExamPlatform");
+      if (!plat) return { ok: false, sent: false, why: "Exam Platform (#ExamPlatform) পাতায় নেই" };
+      const pv = p.flags.isSaq ? "1" : (p.flags.isPractice ? "3" : "2");
+      if (![].some.call(plat.options, function (o) { return o.value === pv; })) return { ok: false, sent: false, why: "Routine-এর Exam Platform-এ " + pv + " নেই" };
+      selectValue(plat, pv); await sleep(300);
+
+      const st = q("#ExamStartTime"), en = q("#ExamEndDateTime");
+      if (!st || !en) return { ok: false, sent: false, why: "Routine-এর সময়ের ঘর (#ExamStartTime / #ExamEndDateTime) পাতায় নেই" };
+      [[st, w.start], [en, w.end]].forEach(function (x) {
+        const ro = x[0].hasAttribute("readonly");
+        x[0].removeAttribute("readonly"); x[0].value = x[1]; fire(x[0], ["input", "change"]);
+        if (ro) x[0].setAttribute("readonly", "");
+      });
+      if (st.value !== w.start || en.value !== w.end) return { ok: false, sent: false, why: "Routine-এর সময় বসানো গেল না (দেখাচ্ছে " + st.value + " → " + en.value + ")" };
+
+      const add = q("#addBatchBtn");
+      if (!add) return { ok: false, sent: false, why: "Exam যোগ করার বাটন (#addBatchBtn) পাতায় নেই" };
+      add.click();
+      const modal = await waitFor(function () { const m = q("#modalRoutineDetails"); return isShown(m) ? m : null; }, 8000);
+      if (!modal) return { ok: false, sent: false, why: "Exam যোগ করার modal খোলেনি" };
+      await sleep(300);
+      const casc = [["#OrganizationId", p.cascade.org, "Organization"], ["#ProgramId", p.cascade.program, "Program"],
+        ["#SessionId", p.cascade.session, "Session"], ["#CourseId", p.cascade.course, "Course"]];
+      for (let i = 0; i < casc.length; i++) {
+        if (!q(casc[i][0])) continue;
+        const r = await pickCascade(casc[i][0], casc[i][1], casc[i][2]);
+        if (!r.ok) return Object.assign({ sent: false }, r);
+      }
+      const ex = await pickExam(msg.exam);
+      if (!ex.ok) return Object.assign({ sent: false }, ex);
+      const cls = ".uniqueSet_" + String(msg.exam.examId).replace(/[^\d]/g, "");
+      const sets = await waitFor(function () { const c = document.querySelectorAll(cls); return c.length ? c : null; }, 10000);
+      if (!sets) return { ok: false, sent: false, why: "Exam-এর unique set-এর টিক-ঘর আসেনি (" + cls + ")" };
+      [].forEach.call(sets, function (cb) { setChecked(cb, true); });
+
+      const addBtn = q("#btnAddRoutineDetails");
+      if (!addBtn) return { ok: false, sent: false, why: "Modal-এর Add বাটন (#btnAddRoutineDetails) পাতায় নেই" };
+      const added = hear(/AddNewExamRoutineDetails/i, 20000);
+      addBtn.click();
+      const ad = await added;
+      if (!ad) return { ok: false, sent: false, why: "Exam-এর সারি যোগ করার পর UMS উত্তর দেয়নি" };
+      if (ad.status >= 400 || (ad.json && Object.prototype.hasOwnProperty.call(ad.json, "IsSuccess") && ad.json.IsSuccess !== true)) {
+        return { ok: false, sent: false, why: "Exam-এর সারি যোগ হয়নি — UMS: " + ((ad.json && ad.json.Message) || ("HTTP " + ad.status + " " + ad.text)) };
+      }
+      await waitFor(function () { return isShown(q("#modalRoutineDetails")) ? null : true; }, 8000);
+
+      const pub = await pressAndHear("#btnCreateAndPublishRoutine", /CreateOrEdit/i, 30000, "Routine publish");
+      return Object.assign(pub, { start: w.start, end: w.end });
+    } catch (e) { return { ok: false, sent: null, why: "Routine-এ সমস্যা: " + (e && e.message || e) }; }
+  }
+
+  root.UMSEXAMPAGE = { fill: fill, submit: submit, find: find, importMcq: importMcq, qset: qset, permit: permit, routine: routine, optionByText: optionByText };
 })(self);

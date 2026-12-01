@@ -272,9 +272,9 @@ const APPJS = read("app.js");
   check("the server is checked before the tab is moved", start.indexOf("canWrite(base)") > 0 && start.indexOf("canWrite(base)") < start.indexOf("ensureTab("));
   check("the page checks the server again before Submit", /canWrite\(location\.origin\)/.test(body(PAGE, "submit")));
   check("the page refuses to Submit when it cannot hear UMS's answer", /if \(!root\.jQuery\) return \{ ok: false, sent: false/.test(body(PAGE, "submit")));
-  check("only the five exam pages are opened",
-    (RUN.match(/"\/Exam\/[A-Za-z]+\/[A-Za-z]+"/g) || []).sort().join() === ['"/Exam/ExamMcqQuestionSetPrintPermission/OnlinePermission"', '"/Exam/ExamMcqWordOnlineQuestion/ImportQuestion"', '"/Exam/ExamWordMcqQuestionSet/WordSetGenerate"', '"/Exam/Exams/CreateExam"', '"/Exam/Exams/ExamListForEdit"'].join(),
-    J(RUN.match(/"\/Exam\/[A-Za-z]+\/[A-Za-z]+"/g)));
+  check("only the six UMS pages of the flow are opened",
+    (RUN.match(/"\/[A-Z][A-Za-z]+\/[A-Za-z]+\/[A-Za-z]+"/g) || []).sort().join() === ['"/Administration/ExamRoutine/Create"', '"/Exam/ExamMcqQuestionSetPrintPermission/OnlinePermission"', '"/Exam/ExamMcqWordOnlineQuestion/ImportQuestion"', '"/Exam/ExamWordMcqQuestionSet/WordSetGenerate"', '"/Exam/Exams/CreateExam"', '"/Exam/Exams/ExamListForEdit"'].join(),
+    J(RUN.match(/"\/[A-Z][A-Za-z]+\/[A-Za-z]+\/[A-Za-z]+"/g)));
   check("only exam-core and exam-page are injected", /const FILES = \["menus\/exam\/exam-core\.js", "menus\/exam\/exam-page\.js"\]/.test(RUN));
   check("no answer from UMS is 'unsure', not 'failed' and not 'created'", /sent: errs\.length \? false : null/.test(PAGE) && /s\.sent === null \? "unsure"/.test(RUN));
   check("the exam is found by this run's name (pickCreatedExam), not row 0", /pickCreatedExam\(rows, msg\.name\)/.test(PAGE) && !/rows\[0\]|exams\[0\]/.test(PAGE));
@@ -436,6 +436,27 @@ const docxTests = (async function () {
   check("question set: unique set 1, one set", /x\.value === "1"/.test(PAGE) && /setText\(n, "1"\)/.test(PAGE));
   check("permission: online (3), results after submit — refused if the page lacks them", /x\.value === "3"/.test(PAGE) && /optionByText\(ar, "After Submit the Exam"\)/.test(PAGE) && /if \(!pick\.ok\) return/.test(PAGE));
   check("each button is pressed in one place", (PAGE.match(/"#wordSetGenerate"/g) || []).length === 1 && (PAGE.match(/"#printPermission"/g) || []).length === 1);
+}
+
+/* ---- 14.102.0: the routine ---- */
+{
+  const RUN = read("menus/exam/exam-run.js"), PAGE = read("menus/exam/exam-page.js");
+  const start = RUN.slice(RUN.indexOf("async function start("));
+  const R = PAGE.slice(PAGE.indexOf("async function routine("), PAGE.indexOf("root.UMSEXAMPAGE ="));
+  check("the routine is the last step, after the permission", start.indexOf('step: "routine"') > start.indexOf('step: "permit"') && start.indexOf('step: "routine"') < start.indexOf("let stopped"));
+  check("its window is worked out AT that step, from Date.now(), by routineWindow (Dhaka)", /if \(a\.step === "routine"\) \{ msg\.window = X\(\)\.routineWindow\(Date\.now\(\), p\)/.test(start));
+  check("the page itself computes no time (no new Date / getHours)", !/new Date|getHours|toLocale/.test(R));
+  check("the page checks server, address and jQuery first", /canWrite\(location\.origin\)/.test(R) && /\\\/Administration\\\/ExamRoutine\\\/Create/.test(R) && /!root\.jQuery/.test(R));
+  check("platform by value, refused if the page lacks it (MCQ live 2, practice 3)", /p\.flags\.isSaq \? "1" : \(p\.flags\.isPractice \? "3" : "2"\)/.test(R) && /Exam Platform-এ " \+ pv \+ " নেই/.test(R));
+  check("the times are read back after they are set", /st\.value !== w\.start \|\| en\.value !== w\.end/.test(R));
+  check("the exam row: picked by [code], every unique set of THAT exam ticked", /await pickExam\(msg\.exam\)/.test(R) && /"\.uniqueSet_" \+ String\(msg\.exam\.examId\)/.test(R) && /if \(!sets\) return/.test(R));
+  check("a refused row stops before publish", R.indexOf("Exam-এর সারি যোগ হয়নি") > 0 && R.indexOf("Exam-এর সারি যোগ হয়নি") < R.indexOf("#btnCreateAndPublishRoutine"));
+  check("…and a JSON 'IsSuccess: true' row answer is not taken for an error (EXAM V5 did)", /ad\.json\.IsSuccess !== true/.test(R));
+  check("publish: one press, read by isSuccess (IsSuccess or Issuccess)", (PAGE.match(/"#btnCreateAndPublishRoutine"/g) || []).length === 1 && /pressAndHear\("#btnCreateAndPublishRoutine", \/CreateOrEdit\/i/.test(R) && /X\.isSuccess\(j\)/.test(PAGE));
+  check("the routine's times are reported back", /row\.routine = \{ start: r\.start, end: r\.end \}/.test(start));
+  const pp = E.validate({ servers: "4", examType: "live", examMode: "mcq", mcqSubject: "Physics", totalQuestions: 10, durationMinutes: 20, startOffsetMinutes: 10, routineDurationMinutes: 30 }).p;
+  const w1 = E.routineWindow(Date.UTC(2026, 11, 1, 17, 55, 0), pp);
+  check("a window across Dhaka midnight", w1.start === "02/12/2026 12:05 AM" && w1.end === "02/12/2026 12:35 AM", J(w1));
 }
 
 docxTests.then(function () {

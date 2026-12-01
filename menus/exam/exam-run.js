@@ -7,7 +7,8 @@
  *   3. otherwise press Submit ONCE (exam-page submit) — the only write;
  *   4. open /Exam/Exams/ExamListForEdit and find the exam by this run's name (exam-page find);
  *   5. open the MCQ import page and import the question file (exam-page importMcq);
- *   6. generate the question set (exam-page qset), then 7. give the online permission (permit).
+ *   6. generate the question set (exam-page qset), 7. give the online permission (permit),
+ *   8. create and publish the routine (routine), its window counted from that step, Dhaka time.
  * Before any server: the question file is fetched (or the user's own is read) and held to the
  * exam, so no exam is created for questions that do not fit it — in a dry run too.
  *
@@ -21,7 +22,8 @@
   const X = function () { return self.UMSEXAM; };
   const FILES = ["menus/exam/exam-core.js", "menus/exam/exam-page.js"];
   const CREATE = "/Exam/Exams/CreateExam", LIST = "/Exam/Exams/ExamListForEdit", IMPORT = "/Exam/ExamMcqWordOnlineQuestion/ImportQuestion",
-    QSET = "/Exam/ExamWordMcqQuestionSet/WordSetGenerate", PERMIT = "/Exam/ExamMcqQuestionSetPrintPermission/OnlinePermission";
+    QSET = "/Exam/ExamWordMcqQuestionSet/WordSetGenerate", PERMIT = "/Exam/ExamMcqQuestionSetPrintPermission/OnlinePermission",
+    ROUTINE = "/Administration/ExamRoutine/Create";
   const sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
 
   let tab = { tabId: null, winId: null };
@@ -183,11 +185,12 @@
         log("ok", base + " · question import হয়েছে" + (im.message ? " (" + im.message + ")" : ""));
         let done = made + " · question import";
 
-        /* After the questions: the question set, then the online permission. A step that fails
-           ends this server's run there — the next one would only fail on top of it. */
+        /* After the questions: the question set, the online permission, then the routine. A step
+           that fails ends this server's run there — the next one would only fail on top of it. */
         const after = [
           { path: QSET, step: "qset", label: "Question Set", ms: 400000 },
-          { path: PERMIT, step: "permit", label: "Online Permission", ms: 90000 }
+          { path: PERMIT, step: "permit", label: "Online Permission", ms: 90000 },
+          { path: ROUTINE, step: "routine", label: "Routine publish", ms: 120000 }
         ];
         let stopped = false;
         for (let k = 0; k < after.length; k++) {
@@ -196,7 +199,12 @@
           log("info", base + " · " + a.label);
           g = await go(tabId, base, a.path);
           if (!g.ok) { row.why = done + " · কিন্তু " + a.label + " পাতা খোলা গেল না: " + g.why; stopped = true; break; }
-          const r = await step(tabId, a.step, { p: p, exam: fd.exam, timeout: 180000 }, a.ms);
+          const msg = { p: p, exam: fd.exam, timeout: 180000 };
+          /* The routine opens `startOffsetMinutes` from NOW — this step — in Dhaka time, so the
+             minutes the earlier steps took are never eaten out of the window. */
+          if (a.step === "routine") { msg.window = X().routineWindow(Date.now(), p); log("mut", "  " + msg.window.start + " → " + msg.window.end + " (Dhaka time)"); }
+          const r = await step(tabId, a.step, msg, a.ms);
+          if (r.ok && a.step === "routine") row.routine = { start: r.start, end: r.end };
           if (!r.ok) {
             row.status = r.sent === null ? "unsure" : "fail";
             row.why = done + " · কিন্তু " + (row.status === "unsure" ? r.why : a.label + " হয়নি: " + r.why);
@@ -206,7 +214,7 @@
           log("ok", base + " · " + a.label + " হয়েছে" + (r.message ? " (" + r.message + ")" : ""));
         }
         if (stopped) { log(row.status === "unsure" ? "warn" : "no", base + " · " + row.why); opts.result(row); continue; }
-        row.status = "done"; row.why = done + " — সব হয়েছে";
+        row.status = "done"; row.why = done + " — সব হয়েছে" + (row.routine ? " · routine " + row.routine.start + " → " + row.routine.end : "");
         opts.result(row);
       }
     } catch (e) {
