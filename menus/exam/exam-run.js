@@ -6,7 +6,8 @@
  *   2. dry run: stop here, the filled form stays on screen to be read;
  *   3. otherwise press Submit ONCE (exam-page submit) — the only write;
  *   4. open /Exam/Exams/ExamListForEdit and find the exam by this run's name (exam-page find);
- *   5. open the MCQ import page and import the question file (exam-page importMcq).
+ *   5. open the MCQ import page and import the question file (exam-page importMcq);
+ *   6. generate the question set (exam-page qset), then 7. give the online permission (permit).
  * Before any server: the question file is fetched (or the user's own is read) and held to the
  * exam, so no exam is created for questions that do not fit it — in a dry run too.
  *
@@ -19,7 +20,8 @@
   var A = self.APP || (self.APP = {});
   const X = function () { return self.UMSEXAM; };
   const FILES = ["menus/exam/exam-core.js", "menus/exam/exam-page.js"];
-  const CREATE = "/Exam/Exams/CreateExam", LIST = "/Exam/Exams/ExamListForEdit", IMPORT = "/Exam/ExamMcqWordOnlineQuestion/ImportQuestion";
+  const CREATE = "/Exam/Exams/CreateExam", LIST = "/Exam/Exams/ExamListForEdit", IMPORT = "/Exam/ExamMcqWordOnlineQuestion/ImportQuestion",
+    QSET = "/Exam/ExamWordMcqQuestionSet/WordSetGenerate", PERMIT = "/Exam/ExamMcqQuestionSetPrintPermission/OnlinePermission";
   const sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
 
   let tab = { tabId: null, winId: null };
@@ -178,8 +180,33 @@
           row.why = made + " · কিন্তু question import " + (row.status === "unsure" ? "অনিশ্চিত: " : "হয়নি: ") + im.why;
           log(row.status === "unsure" ? "warn" : "no", base + " · " + row.why); opts.result(row); continue;
         }
-        row.status = "done"; row.why = made + " · MCQ question import হয়েছে";
         log("ok", base + " · question import হয়েছে" + (im.message ? " (" + im.message + ")" : ""));
+        let done = made + " · question import";
+
+        /* After the questions: the question set, then the online permission. A step that fails
+           ends this server's run there — the next one would only fail on top of it. */
+        const after = [
+          { path: QSET, step: "qset", label: "Question Set", ms: 400000 },
+          { path: PERMIT, step: "permit", label: "Online Permission", ms: 90000 }
+        ];
+        let stopped = false;
+        for (let k = 0; k < after.length; k++) {
+          const a = after[k];
+          if (state.stop) { row.status = "stop"; row.why = done + " · " + a.label + "-এর আগে থামানো হয়েছে"; stopped = true; break; }
+          log("info", base + " · " + a.label);
+          g = await go(tabId, base, a.path);
+          if (!g.ok) { row.why = done + " · কিন্তু " + a.label + " পাতা খোলা গেল না: " + g.why; stopped = true; break; }
+          const r = await step(tabId, a.step, { p: p, exam: fd.exam, timeout: 180000 }, a.ms);
+          if (!r.ok) {
+            row.status = r.sent === null ? "unsure" : "fail";
+            row.why = done + " · কিন্তু " + (row.status === "unsure" ? r.why : a.label + " হয়নি: " + r.why);
+            stopped = true; break;
+          }
+          done += " · " + a.label;
+          log("ok", base + " · " + a.label + " হয়েছে" + (r.message ? " (" + r.message + ")" : ""));
+        }
+        if (stopped) { log(row.status === "unsure" ? "warn" : "no", base + " · " + row.why); opts.result(row); continue; }
+        row.status = "done"; row.why = done + " — সব হয়েছে";
         opts.result(row);
       }
     } catch (e) {

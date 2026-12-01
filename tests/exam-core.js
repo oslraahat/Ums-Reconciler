@@ -272,8 +272,8 @@ const APPJS = read("app.js");
   check("the server is checked before the tab is moved", start.indexOf("canWrite(base)") > 0 && start.indexOf("canWrite(base)") < start.indexOf("ensureTab("));
   check("the page checks the server again before Submit", /canWrite\(location\.origin\)/.test(body(PAGE, "submit")));
   check("the page refuses to Submit when it cannot hear UMS's answer", /if \(!root\.jQuery\) return \{ ok: false, sent: false/.test(body(PAGE, "submit")));
-  check("only Create Exam, the exam list and the MCQ import page are opened",
-    (RUN.match(/"\/Exam\/[A-Za-z]+\/[A-Za-z]+"/g) || []).sort().join() === ['"/Exam/ExamMcqWordOnlineQuestion/ImportQuestion"', '"/Exam/Exams/CreateExam"', '"/Exam/Exams/ExamListForEdit"'].join(),
+  check("only the five exam pages are opened",
+    (RUN.match(/"\/Exam\/[A-Za-z]+\/[A-Za-z]+"/g) || []).sort().join() === ['"/Exam/ExamMcqQuestionSetPrintPermission/OnlinePermission"', '"/Exam/ExamMcqWordOnlineQuestion/ImportQuestion"', '"/Exam/ExamWordMcqQuestionSet/WordSetGenerate"', '"/Exam/Exams/CreateExam"', '"/Exam/Exams/ExamListForEdit"'].join(),
     J(RUN.match(/"\/Exam\/[A-Za-z]+\/[A-Za-z]+"/g)));
   check("only exam-core and exam-page are injected", /const FILES = \["menus\/exam\/exam-core\.js", "menus\/exam\/exam-page\.js"\]/.test(RUN));
   check("no answer from UMS is 'unsure', not 'failed' and not 'created'", /sent: errs\.length \? false : null/.test(PAGE) && /s\.sent === null \? "unsure"/.test(RUN));
@@ -416,6 +416,26 @@ const docxTests = (async function () {
     return iReq > 0 && iReq < iAwait;
   })());
   check("exam-docx.js loads before exam-run.js", HTML.indexOf('src="menus/exam/exam-docx.js"') > 0 && HTML.indexOf('src="menus/exam/exam-docx.js"') < HTML.indexOf('src="menus/exam/exam-run.js"'));
+}
+
+/* ---- 14.101.0: question set and online permission ---- */
+{
+  const RUN = read("menus/exam/exam-run.js"), PAGE = read("menus/exam/exam-page.js");
+  const start = RUN.slice(RUN.indexOf("async function start("));
+  check("question set and permission run only after a successful import",
+    start.indexOf('step: "qset"') > start.indexOf('"importMcq"') && start.indexOf('step: "permit"') > start.indexOf('step: "qset"') &&
+    /if \(!im\.ok\) \{[\s\S]*?continue;\s*\}/.test(start));
+  const loop = start.slice(start.indexOf("const after"), start.indexOf("if (stopped)"));
+  check("a failed step ends that server's run (no step on top of a failed one)",
+    (loop.match(/stopped = true; break;/g) || []).length === 3 && /if \(!g\.ok\) \{[^}]*stopped = true; break; \}/.test(loop) && /if \(!r\.ok\) \{[\s\S]*?stopped = true; break;\s*\}/.test(loop) && /if \(stopped\) \{[\s\S]*?continue; \}/.test(start));
+  check("Stop is honoured between these steps", /if \(state\.stop\) \{ row\.status = "stop"/.test(start.slice(start.indexOf("const after"))));
+  check("'done' only after the permission", start.lastIndexOf('row.status = "done"') > start.indexOf('step: "permit"'));
+  const openFor = PAGE.slice(PAGE.indexOf("async function openFor"), PAGE.indexOf("async function pressAndHear"));
+  check("both pages check the server, the address and jQuery before anything", /canWrite\(location\.origin\)/.test(openFor) && /pathRe\.test\(location\.pathname\)/.test(openFor) && /!root\.jQuery/.test(openFor));
+  check("both pick the exam by [code] (pickExam)", /await pickExam\(msg\.exam\)/.test(openFor) && /await openFor\(msg, \/\\\/Exam\\\/ExamWordMcqQuestionSet/.test(PAGE) && /await openFor\(msg, \/\\\/Exam\\\/ExamMcqQuestionSetPrintPermission/.test(PAGE));
+  check("question set: unique set 1, one set", /x\.value === "1"/.test(PAGE) && /setText\(n, "1"\)/.test(PAGE));
+  check("permission: online (3), results after submit — refused if the page lacks them", /x\.value === "3"/.test(PAGE) && /optionByText\(ar, "After Submit the Exam"\)/.test(PAGE) && /if \(!pick\.ok\) return/.test(PAGE));
+  check("each button is pressed in one place", (PAGE.match(/"#wordSetGenerate"/g) || []).length === 1 && (PAGE.match(/"#printPermission"/g) || []).length === 1);
 }
 
 docxTests.then(function () {

@@ -7,6 +7,9 @@
  *                 that carries it (exam-core pickCreatedExam). Read only.
  *   importMcq(msg) on /Exam/ExamMcqWordOnlineQuestion/ImportQuestion — picks the exam by its [code],
  *                 attaches the checked .docx, Import (UMS's review), then Save once. Writes questions.
+ *   qset(msg)     on /Exam/ExamWordMcqQuestionSet/WordSetGenerate — one question set. Writes.
+ *   permit(msg)   on /Exam/ExamMcqQuestionSetPrintPermission/OnlinePermission — online permission,
+ *                 results "After Submit the Exam". Writes.
  *
  * Selectors are EXAM V5's (qa.osl.team/PlaywrightScripts/Details/44), which runs against these
  * pages today. Where EXAM V5 guessed — the first option when a name did not match — this refuses:
@@ -333,5 +336,70 @@
     } catch (e) { return { ok: false, sent: null, why: "Import-এ সমস্যা: " + (e && e.message || e) }; }
   }
 
-  root.UMSEXAMPAGE = { fill: fill, submit: submit, find: find, importMcq: importMcq, optionByText: optionByText };
+  /* ───────── the pages after import: same opening, one button each ───────── */
+  /* Guard, the search-style cascade (#Organization…#Course, whichever the page has), and the exam
+     picked by its [code] with #ExamId verified. */
+  async function openFor(msg, pathRe, label) {
+    if (!X.canWrite(location.origin)) return { ok: false, sent: false, why: "এই সার্ভারে লেখা চলে না: " + location.origin };
+    if (!pathRe.test(location.pathname)) return { ok: false, sent: false, why: label + " পাতা না: " + location.pathname };
+    if (!root.jQuery) return { ok: false, sent: false, why: "পাতার jQuery নেই — UMS-এর উত্তর শোনা যাবে না, তাই " + label + " করা হয়নি" };
+    const p = msg.p;
+    const casc = [["#Organization", p.cascade.org, "Organization"], ["#Program", p.cascade.program, "Program"],
+      ["#Session", p.cascade.session, "Session"], ["#Course", p.cascade.course, "Course"]];
+    for (let i = 0; i < casc.length; i++) {
+      if (!q(casc[i][0])) continue;
+      const r = await pickCascade(casc[i][0], casc[i][1], casc[i][2]);
+      if (!r.ok) return Object.assign({ sent: false }, r);
+    }
+    const ex = await pickExam(msg.exam);
+    return ex.ok ? { ok: true } : Object.assign({ sent: false }, ex);
+  }
+  /* Press one button and read UMS's JSON answer. */
+  async function pressAndHear(btnSel, re, ms, label) {
+    const btn = q(btnSel);
+    if (!btn) return { ok: false, sent: false, why: label + "-এর বাটন (" + btnSel + ") পাতায় নেই" };
+    const heard = hear(re, ms);
+    btn.click();
+    const r = await heard;
+    if (!r) return { ok: false, sent: null, why: label + "-এর পর UMS উত্তর দেয়নি — পাতায় দেখো হয়েছে কিনা" };
+    const j = r.json;
+    if (X.isSuccess(j)) return { ok: true, sent: true, message: (j && (j.Message || j.returnResult)) || "" };
+    return { ok: false, sent: true, why: label + " — UMS: " + ((j && (j.returnResult || j.Message)) || ("HTTP " + r.status + " " + r.text)) };
+  }
+
+  /* /Exam/ExamWordMcqQuestionSet/WordSetGenerate — one question set from unique set 1. */
+  async function qset(msg) {
+    try {
+      const o = await openFor(msg, /\/Exam\/ExamWordMcqQuestionSet\/WordSetGenerate/i, "Question Set");
+      if (!o.ok) return o;
+      const set = await waitFor(function () { const s = q("#UniqueSet"); return s && [].some.call(s.options, function (x) { return x.value === "1"; }) ? s : null; }, 10000);
+      if (!set) return { ok: false, sent: false, why: "Question Set: Unique Set 1 পাওয়া যায়নি (#UniqueSet)" };
+      selectValue(set, "1");
+      const n = q("#NumberOfSet");
+      if (!n) return { ok: false, sent: false, why: "Number of Set-এর ঘর (#NumberOfSet) পাতায় নেই" };
+      setText(n, "1");
+      return await pressAndHear("#wordSetGenerate", /WordSetGenerate/i, msg.timeout || 180000, "Question Set");
+    } catch (e) { return { ok: false, sent: null, why: "Question Set-এ সমস্যা: " + (e && e.message || e) }; }
+  }
+
+  /* /Exam/ExamMcqQuestionSetPrintPermission/OnlinePermission — online permission (type 3), result
+     shown "After Submit the Exam". */
+  async function permit(msg) {
+    try {
+      const o = await openFor(msg, /\/Exam\/ExamMcqQuestionSetPrintPermission\/OnlinePermission/i, "Online Permission");
+      if (!o.ok) return o;
+      const pt = q("#PermissionType");
+      if (!pt) return { ok: false, sent: false, why: "Permission Type (#PermissionType) পাতায় নেই" };
+      if (pt.tagName === "SELECT" && ![].some.call(pt.options, function (x) { return x.value === "3"; })) return { ok: false, sent: false, why: "Permission Type-এ Online (3) নেই" };
+      if (pt.tagName === "SELECT") selectValue(pt, "3"); else pt.value = "3";
+      const ar = q("#AnalysisReportType");
+      if (!ar) return { ok: false, sent: false, why: "Analysis Report Type (#AnalysisReportType) পাতায় নেই" };
+      const pick = optionByText(ar, "After Submit the Exam");
+      if (!pick.ok) return { ok: false, sent: false, why: "Analysis Report Type \"After Submit the Exam\" পাওয়া যায়নি। আছে: " + pick.list.join(" | ") };
+      selectValue(ar, pick.option.value);
+      return await pressAndHear("#printPermission", /\/OnlinePermission(\?|$)/i, 30000, "Online Permission");
+    } catch (e) { return { ok: false, sent: null, why: "Online Permission-এ সমস্যা: " + (e && e.message || e) }; }
+  }
+
+  root.UMSEXAMPAGE = { fill: fill, submit: submit, find: find, importMcq: importMcq, qset: qset, permit: permit, optionByText: optionByText };
 })(self);
