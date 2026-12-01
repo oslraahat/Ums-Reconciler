@@ -203,5 +203,95 @@ const v = (over) => E.validate(Object.assign({}, BASE, over));
   check("the rules never mention a password field to fill", !/\.fill\(|type=["']?password/i.test(src));
 }
 
+/* ---- 14.98.0: the form ---- */
+const HTML = read("app.html");
+const APPJS = read("app.js");
+{
+  const ids = E.FIELDS.map((f) => f.id);
+  check("every form field is in app.html", ids.every((id) => new RegExp('id="' + id + '"').test(HTML)), ids.filter((id) => !new RegExp('id="' + id + '"').test(HTML)).join(","));
+  const sec = HTML.slice(HTML.indexOf('<section id="pgExam"'), HTML.indexOf("</section>", HTML.indexOf('<section id="pgExam"')));
+  const inPage = (sec.match(/<(?:input|select|textarea)[^>]*\sid="([^"]+)"/g) || []).map((m) => m.match(/id="([^"]+)"/)[1]);
+  check("every input on the page is a known field (none is read by nobody)", inPage.length === ids.length && inPage.every((id) => ids.indexOf(id) >= 0), J(inPage.filter((id) => ids.indexOf(id) < 0)));
+  check("every field fills a different parameter", new Set(E.FIELDS.map((f) => f.key)).size === E.FIELDS.length);
+  check("no password field on the page", !/type="password"|password/i.test(sec));
+  const keys = E.FIELDS.map((f) => f.key);
+  ["servers", "examType", "examMode", "examVersion", "totalQuestions", "durationMinutes", "routineDurationMinutes", "onlineWrittenUploadMinutes", "saqFullMarks"]
+    .forEach((k) => check("the form has a field for " + k, keys.indexOf(k) >= 0));
+
+  check("sections: MCQ mode shows MCQ, hides OW and SAQ", E.sectionOn("mcq", "mcq") && !E.sectionOn("ow", "mcq") && !E.sectionOn("saq", "mcq"));
+  check("sections: OW only hides the MCQ duration", !E.sectionOn("mcqsaq", "written_only") && E.sectionOn("ow", "written_only"));
+  check("sections: single / multiple subject rows", E.sectionOn("mcqS", "mcq", "single") && !E.sectionOn("mcqM", "mcq", "single") && E.sectionOn("mcqM", "mcq", "multiple"));
+  const raw = E.rawFromForm({ exServers: "2", exMode: "mcq", exMcqType: "single", exMcqSubject: "Physics", exMcqSubjects: "Physics, Chemistry", exOwSubject: "Biology", exSaqFull: "99" });
+  check("a hidden field's value never reaches the exam", raw.mcqSubject === "Physics" && !("mcqSubjects" in raw) && !("onlineWrittenSubject" in raw) && !("saqFullMarks" in raw), J(raw));
+  check("defaults in the form make a valid exam once a server and subject are given", (function () {
+    const v = {}; E.FIELDS.forEach((f) => { v[f.id] = f.def || ""; }); v.exServers = "2"; v.exMcqSubject = "Physics";
+    const r = E.validate(E.rawFromForm(v)); return r.ok;
+  })());
+  check("select defaults are options that exist", E.FIELDS.filter((f) => /<select id="/.test(HTML) && new RegExp('<select id="' + f.id + '"').test(HTML)).every((f) => {
+    const at = HTML.indexOf('<select id="' + f.id + '"'), body = HTML.slice(at, HTML.indexOf("</select>", at));
+    return new RegExp('value="' + f.def + '"').test(body);
+  }));
+}
+
+/* ---- 14.98.0: wiring ---- */
+{
+  check("nav button and page", /id="navExam"/.test(HTML) && /<section id="pgExam" class="page">/.test(HTML));
+  check("scripts load after Course Cancel and before app.js",
+    HTML.indexOf('src="menus/exam/exam-core.js"') > HTML.indexOf('src="menus/cc/cc.js"') &&
+    HTML.indexOf('src="menus/exam/exam.js"') > HTML.indexOf('src="menus/exam/exam-core.js"') &&
+    HTML.indexOf('src="app.js"') > HTML.indexOf('src="menus/exam/exam.js"'));
+  check("showPage knows the page", /p === "exam"/.test(APPJS) && /set\("pgExam", page === "exam"\)/.test(APPJS) && /self\.APP\.exam\.onShow\(\)/.test(APPJS));
+  check("the subtitle and the language switch reach it", /"ex_sub"/.test(APPJS) && /self\.APP\.exam\.relang\(\)/.test(APPJS));
+  const M = JSON.parse(read("manifest.json"));
+  const war = (M.web_accessible_resources || [])[0] || { resources: [] };
+  check("manifest lists both scripts", war.resources.indexOf("menus/exam/exam-core.js") >= 0 && war.resources.indexOf("menus/exam/exam.js") >= 0);
+  const ui = read("menus/exam/exam.js");
+  check("14.98.0 sends nothing: no fetch, no tab, no injection, no message to background",
+    !/\bfetch\(|XMLHttpRequest|chrome\.(tabs|scripting|runtime)/.test(ui));
+}
+
+/* ---- 14.98.0: the page, run against a stand-in DOM ---- */
+{
+  const at = APPJS.indexOf("DICT = {"), open = APPJS.indexOf("{", at);
+  let depth = 0, end = open;
+  for (let i = open; i < APPJS.length; i++) { if (APPJS[i] === "{") depth++; else if (APPJS[i] === "}") { depth--; if (!depth) { end = i; break; } } }
+  const DICT = eval("(" + APPJS.slice(open, end + 1) + ")");
+  const used = (read("menus/exam/exam.js").match(/t\("(ex_[a-z_]+)"\)/g) || []).map((m) => m.slice(3, -2));
+  const dyn = ["ex_type_live", "ex_type_practice", "ex_mode_mcq", "ex_ver_both"];
+  check("every string exam.js asks for is in the dictionary", used.concat(dyn).every((k) => DICT[k]), used.concat(dyn).filter((k) => !DICT[k]).join(","));
+
+  const run = function (lang, stored) {
+    const els = {};
+    E.FIELDS.forEach((f) => {
+      const isSel = new RegExp('<select id="' + f.id + '"').test(HTML);
+      const opts = []; if (isSel) { const a = HTML.indexOf('<select id="' + f.id + '"'); const body = HTML.slice(a, HTML.indexOf("</select>", a)); (body.match(/value="([^"]*)"/g) || []).forEach((m) => opts.push({ value: m.slice(7, -1) })); }
+      els[f.id] = { id: f.id, value: "", tagName: isSel ? "SELECT" : "INPUT", options: opts, style: {}, addEventListener() {} };
+    });
+    ["exPreview", "exState", "exCheck", "exReset"].forEach((id) => { els[id] = { id, innerHTML: "", textContent: "", className: "", style: {}, addEventListener() {} }; });
+    const ctx = {
+      APP: { $: (id) => els[id] || null, t: (k) => { const e = DICT[k]; return e ? (e[lang] || e.bn) : k; } },
+      document: { querySelectorAll: () => [] },
+      chrome: { storage: { local: { get(keys, cb) { cb(stored ? { examForm: stored } : {}); }, set() {} } } }
+    };
+    new Function("self", "document", "chrome", read("menus/exam/exam.js"))(Object.assign(ctx, { UMSEXAM: E }), ctx.document, ctx.chrome);
+    ctx.APP.exam.onShow();
+    return { els, last: ctx.APP.exam.lastCheck() };
+  };
+  const blank = run("en", null);
+  check("first open: defaults filled, no server yet → one thing to fix", blank.els.exType.value === "live" && blank.els.exTotalQ.value === "10" && !blank.last.ok && /to fix/.test(blank.els.exState.textContent), J(blank.last && blank.last.errors));
+  const good = run("en", { exServers: "2, 41", exType: "live", exMode: "mcq", exVersion: "both", exMcqType: "single", exMcqSubject: "Physics", exTotalQ: "10", exMpq: "1", exNeg: "25", exFull: "0", exDuration: "10", exStartOffset: "10", exRoutine: "30" });
+  const pv = good.els.exPreview.innerHTML;
+  check("a stored form comes back and previews", good.last.ok && /ums-2\.osl\.team/.test(pv) && /ums-41\.osl\.team/.test(pv) && /Live MCQ -/.test(pv) && /Physics \(Phy\)/.test(pv), pv.slice(0, 300));
+  check("the preview shows the routine in Dhaka time and what the exam needs", /\(Dhaka time\)/.test(pv) && /the exam needs 10 min/.test(pv));
+  check("the preview escapes what was typed", (function () {
+    const r = run("en", { exServers: "2", exMode: "mcq", exMcqType: "single", exMcqSubject: "<img src=x onerror=1>", exTotalQ: "10", exDuration: "10", exRoutine: "30" });
+    return !/<img/.test(r.els.exPreview.innerHTML) && /&lt;img/.test(r.els.exPreview.innerHTML);
+  })());
+  const bn = run("bn", { exServers: "x" });
+  check("Bengali interface: errors listed, badge in Bengali", !bn.last.ok && /ভুল/.test(bn.els.exState.textContent) && /<li>/.test(bn.els.exPreview.innerHTML));
+  const multi = run("en", { exServers: "2", exMode: "written_only", exOwType: "multiple", exOwSubjects: "Physics, Chemistry", exOwSeqList: "1-2,3-4", exOwFull: "40", exOwDuration: "30", exOwUpload: "10", exRoutine: "60", exStartOffset: "10" });
+  check("multiple Online Written shows its subject table", multi.last.ok && /Online Written subjects/.test(multi.els.exPreview.innerHTML) && /Chem/.test(multi.els.exPreview.innerHTML), J(multi.last.errors));
+}
+
 console.log(fail ? "\n" + fail + " FAILED" : "\nসব ঠিক আছে");
 process.exit(fail ? 1 : 0);

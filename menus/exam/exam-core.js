@@ -454,7 +454,81 @@
     return { startMs: start, endMs: end, start: fmtRoutine(start), end: fmtRoutine(end) };
   }
 
+  /* The form: every input of the Exam Create page (app.html, ids ex…) and the parameter it fills.
+     `sec` says which part of the form it sits in, so the page can hide what the mode does not use:
+     all = always, mcq / ow / saq = that section, mcqS / mcqM / owS / owM = single or multiple
+     subject type inside it. validate() reads the same names. */
+  const FIELDS = [
+    { id: "exServers", key: "servers", sec: "all" },
+    { id: "exType", key: "examType", sec: "all", def: "live" },
+    { id: "exMode", key: "examMode", sec: "all", def: "mcq" },
+    { id: "exVersion", key: "examVersion", sec: "all", def: "both" },
+    { id: "exOrg", key: "cascadeOrg", sec: "all", def: "UDVASH" },
+    { id: "exSession", key: "cascadeSession", sec: "all", def: "2025" },
+    { id: "exProgram", key: "cascadeProgram", sec: "all", def: "Engineering Admission" },
+    { id: "exCourse", key: "cascadeCourse", sec: "all", def: "Engineering Full Course" },
+    { id: "exDuration", key: "durationMinutes", sec: "mcqsaq", def: "10" },
+    { id: "exMcqType", key: "mcqSubjectType", sec: "mcq", def: "single" },
+    { id: "exMcqSubject", key: "mcqSubject", sec: "mcqS" },
+    { id: "exTotalQ", key: "totalQuestions", sec: "mcq", def: "10" },
+    { id: "exSeq", key: "sequenceList", sec: "mcqS" },
+    { id: "exMcqSubjects", key: "mcqSubjects", sec: "mcqM" },
+    { id: "exMcqSeqList", key: "mcqSequenceList", sec: "mcqM" },
+    { id: "exMcqComp", key: "mcqCompulsorySubjects", sec: "mcqM" },
+    { id: "exMcqMax", key: "mcqMaxSubjectCount", sec: "mcqM", def: "0" },
+    { id: "exMpq", key: "marksPerQuestion", sec: "mcq", def: "1" },
+    { id: "exNeg", key: "negativeMarkPct", sec: "mcq", def: "25" },
+    { id: "exFull", key: "mcqFullMarks", sec: "mcq", def: "0" },
+    { id: "exOwType", key: "onlineWrittenSubjectType", sec: "ow", def: "single" },
+    { id: "exOwSubject", key: "onlineWrittenSubject", sec: "owS" },
+    { id: "exOwSubjects", key: "onlineWrittenSubjects", sec: "owM" },
+    { id: "exOwSeqList", key: "onlineWrittenSequenceList", sec: "owM" },
+    { id: "exOwMarksList", key: "onlineWrittenMarksList", sec: "owM" },
+    { id: "exOwComp", key: "onlineWrittenCompulsorySubjects", sec: "owM" },
+    { id: "exOwMax", key: "onlineWrittenMaxSubjectCount", sec: "owM", def: "0" },
+    { id: "exOwTotalQ", key: "onlineWrittenTotalQuestions", sec: "ow", def: "5" },
+    { id: "exOwFull", key: "onlineWrittenFullMarks", sec: "ow", def: "50" },
+    { id: "exOwDuration", key: "onlineWrittenDurationMinutes", sec: "ow", def: "30" },
+    { id: "exOwUploadType", key: "onlineWrittenScriptUploadType", sec: "ow", def: "10" },
+    { id: "exOwUpload", key: "onlineWrittenUploadMinutes", sec: "ow", def: "10" },
+    { id: "exSaqSubject", key: "saqSubject", sec: "saq" },
+    { id: "exSaqTotalQ", key: "saqTotalQuestions", sec: "saq", def: "4" },
+    { id: "exSaqFull", key: "saqFullMarks", sec: "saq", def: "20" },
+    { id: "exStartOffset", key: "startOffsetMinutes", sec: "all", def: "10" },
+    { id: "exRoutine", key: "routineDurationMinutes", sec: "all", def: "30" }
+  ];
+
+  /* Is a part of the form in use for these choices? (mode, MCQ subject type, OW subject type) */
+  function sectionOn(sec, mode, mcqType, owType) {
+    const f = flagsOf(str(mode).toLowerCase(), "live");
+    const mcqMulti = /^multi/i.test(str(mcqType)), owMulti = /^multi/i.test(str(owType));
+    switch (sec) {
+      case "all": return true;
+      case "mcq": return f.isMcq;
+      case "mcqS": return f.isMcq && !mcqMulti;
+      case "mcqM": return f.isMcq && mcqMulti;
+      case "mcqsaq": return f.isMcq || f.isSaq;
+      case "ow": return f.isWritten;
+      case "owS": return f.isWritten && !owMulti;
+      case "owM": return f.isWritten && owMulti;
+      case "saq": return f.isSaq;
+      default: return false;
+    }
+  }
+
+  /* The form's values → validate()'s input. A hidden field is left out, so a value typed for
+     another mode can never leak into this one. values: { id: text }. */
+  function rawFromForm(values) {
+    const v = values || {};
+    const get = function (id) { return v[id] == null ? "" : String(v[id]); };
+    const mode = get("exMode"), mt = get("exMcqType"), ot = get("exOwType");
+    const raw = {};
+    FIELDS.forEach(function (f) { if (sectionOn(f.sec, mode, mt, ot)) raw[f.key] = get(f.id).trim(); });
+    return raw;
+  }
+
   root.UMSEXAM = {
+    FIELDS: FIELDS, sectionOn: sectionOn, rawFromForm: rawFromForm,
     splitList: splitList, blankIfZero: blankIfZero,
     canWrite: canWrite, parseServers: parseServers, isLogin: isLogin,
     shortNameOf: shortNameOf, matchSubject: matchSubject,

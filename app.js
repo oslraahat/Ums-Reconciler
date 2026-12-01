@@ -247,6 +247,99 @@
     cc_stopped: { bn: "থামানো হয়েছে — {n} টি বাকি", en: "Stopped — {n} left" },
     cc_halted: { bn: "থেমে গেছে: {why}", en: "Halted: {why}" },
     cc_left: { bn: "{n} টি বাকি", en: "{n} left" },
+    /* Exam Create (menus/exam) — 14.98.0 is the form and its preview; nothing is sent yet */
+    nav_exam: { bn: "Exam Create", en: "Exam Create" },
+    ex_sub: { bn: "Exam Create — test server-এ পুরো exam তৈরি (এখন শুধু form আর preview)", en: "Exam Create — build a whole exam on a test server (form and preview for now)" },
+    ex_h: { bn: "Exam Create", en: "Exam Create" },
+    ex_intro: { bn: "Form পূরণ করো → নিচে দেখাবে কোন server-এ, কোন নামে, কোন subject আর marks দিয়ে কী তৈরি হবে। ভুল থাকলে লাল তালিকায় কারণ দেখাবে। এই version-এ UMS-এ কিছু পাঠানো হয় না। Run যোগ হলে লিখবে শুধু ums.osl.team আর ums-N.osl.team-এ, তোমার নিজের UMS session দিয়ে — password লাগবে না।",
+      en: "Fill the form → the preview below shows what would be created: on which servers, under which name, with which subjects and marks. Anything wrong is listed in red with the reason. Nothing is sent to UMS in this version. When the run is added it will write to ums.osl.team and ums-N.osl.team only, on your own UMS session — no password needed." },
+    ex_g_basic: { bn: "Exam", en: "Exam" },
+    ex_g_mcq: { bn: "MCQ", en: "MCQ" },
+    ex_g_ow: { bn: "Online Written", en: "Online Written" },
+    ex_g_saq: { bn: "SAQ (Templated Written)", en: "SAQ (Templated Written)" },
+    ex_g_routine: { bn: "Routine", en: "Routine" },
+    ex_servers_l: { bn: "Server", en: "Server" },
+    ex_servers_ph: { bn: "যেমন 2, বা 1,3 (0 = ums.osl.team)", en: "e.g. 2, or 1,3 (0 = ums.osl.team)" },
+    ex_type_l: { bn: "Exam Type", en: "Exam Type" },
+    ex_type_live: { bn: "Live", en: "Live" },
+    ex_type_practice: { bn: "Practice", en: "Practice" },
+    ex_mode_l: { bn: "Exam Mode", en: "Exam Mode" },
+    ex_mode_mcq: { bn: "MCQ", en: "MCQ" },
+    ex_mode_mcq_written: { bn: "MCQ + Online Written", en: "MCQ + Online Written" },
+    ex_mode_written_only: { bn: "শুধু Online Written", en: "Online Written only" },
+    ex_mode_saq_only: { bn: "শুধু SAQ", en: "SAQ only" },
+    ex_mode_mcq_saq: { bn: "MCQ + SAQ", en: "MCQ + SAQ" },
+    ex_ver_l: { bn: "Version", en: "Version" },
+    ex_ver_both: { bn: "Bangla + English", en: "Bangla + English" },
+    ex_ver_bangla: { bn: "শুধু Bangla", en: "Bangla only" },
+    ex_ver_english: { bn: "শুধু English", en: "English only" },
+    ex_org_l: { bn: "Organization", en: "Organization" },
+    ex_session_l: { bn: "Session", en: "Session" },
+    ex_program_l: { bn: "Program", en: "Program" },
+    ex_course_l: { bn: "Course", en: "Course" },
+    ex_subtype_l: { bn: "Subject Type", en: "Subject Type" },
+    ex_subtype_single: { bn: "Single", en: "Single" },
+    ex_subtype_multiple: { bn: "Multiple", en: "Multiple" },
+    ex_subject_l: { bn: "Subject", en: "Subject" },
+    ex_subject_ph: { bn: "যেমন Physics বা Phy", en: "e.g. Physics or Phy" },
+    ex_ow_subject_ph: { bn: "ফাঁকা = MCQ-এর subject", en: "blank = the MCQ subject" },
+    ex_saq_subject_ph: { bn: "ফাঁকা = MCQ-এর subject", en: "blank = the MCQ subject" },
+    ex_totalq_l: { bn: "মোট প্রশ্ন", en: "Total Questions" },
+    ex_seq_l: { bn: "Question Sequence", en: "Question Sequence" },
+    ex_seq_ph: { bn: "ফাঁকা = 1 থেকে মোট প্রশ্ন", en: "blank = 1 to total questions" },
+    ex_subjects_l: { bn: "Subjects (প্রশ্নের ক্রমে)", en: "Subjects (in question order)" },
+    ex_subjects_ph: { bn: "Physics, Chemistry, Higher Mathematics", en: "Physics, Chemistry, Higher Mathematics" },
+    ex_ow_subjects_ph: { bn: "ফাঁকা = MCQ-এর subjects", en: "blank = the MCQ subjects" },
+    ex_seqlist_l: { bn: "প্রতি subject-এর range", en: "Range per subject" },
+    ex_seqlist_ph: { bn: "1-10,11-20 বা 10,10 · ফাঁকা = সমান ভাগ", en: "1-10,11-20 or 10,10 · blank = split evenly" },
+    ex_comp_l: { bn: "Compulsory", en: "Compulsory" },
+    ex_comp_ph: { bn: "Physics, Chemistry বা all · ফাঁকা = নেই", en: "Physics, Chemistry or all · blank = none" },
+    ex_max_l: { bn: "Max. Subject Count (0 = সব)", en: "Max. Subject Count (0 = all)" },
+    ex_markslist_l: { bn: "প্রতি subject-এর marks", en: "Marks per subject" },
+    ex_markslist_ph: { bn: "20,20 · ফাঁকা = প্রশ্ন অনুযায়ী ভাগ", en: "20,20 · blank = by question count" },
+    ex_mpq_l: { bn: "প্রতি প্রশ্নের নম্বর", en: "Marks per Question" },
+    ex_neg_l: { bn: "Negative Mark %", en: "Negative Mark %" },
+    ex_full_l: { bn: "Full Marks", en: "Full Marks" },
+    ex_full_ph: { bn: "0 = প্রশ্ন × নম্বর", en: "0 = questions × marks" },
+    ex_dur_l: { bn: "সময় (মিনিট)", en: "Duration (min)" },
+    ex_owdur_l: { bn: "সময় (মিনিট)", en: "Duration (min)" },
+    ex_uptype_l: { bn: "Script Upload Type", en: "Script Upload Type" },
+    ex_up_qwise: { bn: "Question-wise", en: "Question-wise" },
+    ex_up_split: { bn: "Full Script & Is Splitting", en: "Full Script & Is Splitting" },
+    ex_upmin_l: { bn: "Upload-এর সময় (মিনিট)", en: "Upload Time (min)" },
+    ex_offset_l: { bn: "কত মিনিট পরে শুরু", en: "Starts in (min)" },
+    ex_routine_l: { bn: "Routine কতক্ষণ খোলা (মিনিট)", en: "Routine open for (min)" },
+    ex_reset: { bn: "↺ Default", en: "↺ Defaults" },
+    ex_check: { bn: "✓ যাচাই", en: "✓ Check" },
+    ex_preview_h: { bn: "কী তৈরি হবে", en: "What would be created" },
+    ex_state_ok: { bn: "ঠিক আছে", en: "Ready" },
+    ex_state_bad: { bn: "{n}টা ভুল", en: "{n} to fix" },
+    ex_errors_h: { bn: "এগুলো ঠিক না করলে চলবে না:", en: "Fix these first:" },
+    ex_warn_h: { bn: "দেখে নাও:", en: "Worth a look:" },
+    ex_p_servers: { bn: "Server", en: "Servers" },
+    ex_p_name: { bn: "Exam-এর নাম", en: "Exam name" },
+    ex_p_kind: { bn: "ধরন", en: "Kind" },
+    ex_p_where: { bn: "কোথায়", en: "Where" },
+    ex_p_mcq: { bn: "MCQ", en: "MCQ" },
+    ex_p_mcq_v: { bn: "{q}টা প্রশ্ন × {mpq} = {full} নম্বর · negative {neg}% · {min} মিনিট", en: "{q} questions × {mpq} = {full} marks · negative {neg}% · {min} min" },
+    ex_p_ow: { bn: "Online Written", en: "Online Written" },
+    ex_p_ow_v: { bn: "{q}টা প্রশ্ন · {full} নম্বর · {min} মিনিট + upload {up} মিনিট · {type}", en: "{q} questions · {full} marks · {min} min + {up} min upload · {type}" },
+    ex_p_saq: { bn: "SAQ", en: "SAQ" },
+    ex_p_saq_v: { bn: "{q}টা প্রশ্ন · {full} নম্বর (প্রতিটা {each}) · {min} মিনিট", en: "{q} questions · {full} marks ({each} each) · {min} min" },
+    ex_p_routine: { bn: "Routine", en: "Routine" },
+    ex_p_routine_v: { bn: "{start} → {end} (Dhaka time) · {len} মিনিট খোলা, exam-এ লাগে {need} মিনিট", en: "{start} → {end} (Dhaka time) · open {len} min, the exam needs {need} min" },
+    ex_p_seq: { bn: "sequence", en: "sequence" },
+    ex_p_max: { bn: "max subject", en: "max subjects" },
+    ex_p_mcq_plan: { bn: "MCQ subject গুলো", en: "MCQ subjects" },
+    ex_p_ow_plan: { bn: "Online Written subject গুলো", en: "Online Written subjects" },
+    ex_p_subject: { bn: "Subject", en: "Subject" },
+    ex_p_code: { bn: "Short name", en: "Short name" },
+    ex_p_range: { bn: "প্রশ্ন", en: "Questions" },
+    ex_p_count: { bn: "সংখ্যা", en: "Count" },
+    ex_p_marks: { bn: "Marks", en: "Marks" },
+    ex_p_each: { bn: "প্রতি প্রশ্ন", en: "Per question" },
+    ex_p_comp: { bn: "Compulsory", en: "Compulsory" },
+    ex_p_note: { bn: "নাম আর routine-এর সময় এই মুহূর্ত ধরে দেখানো — আসল run-এ চালানোর সময় থেকে হিসাব হবে। এই version-এ UMS-এ কিছু পাঠানো হয় না।", en: "The name and the routine times are shown as of now — a real run counts from when it starts. Nothing is sent to UMS in this version." },
     /* The filter pills and the screenshot link are icon-only, so a tooltip is all they say — and a
        tooltip typed straight into the markup keeps the language it was typed in. These are written by
        JS, not by a data-i18n node, so applyLang() cannot repaint them; fn.relang() rebuilds the row,
@@ -571,6 +664,7 @@
     if (self.APP.adm) self.APP.adm.setConn(self.APP.adm.getConn());
     if (self.APP.fn && self.APP.fn.relang) self.APP.fn.relang();
     if (self.APP.cc && self.APP.cc.relang) self.APP.cc.relang();
+    if (self.APP.exam && self.APP.exam.relang) self.APP.exam.relang();
     const pv = $("preview"); if (pv) pv.removeAttribute("data-col"); // force head rebuild in the new language
     /* Everything whose words are written by JS rather than by a data-i18n node has to be
        repainted here too, or it keeps the language it was first drawn in. paintSaveRow() runs
@@ -2700,18 +2794,19 @@
   let page = "pay";
 
   function showPage(p) {
-    page = (p === "crm" || p === "adm" || p === "fn" || p === "cc") ? p : "pay";
+    page = (p === "crm" || p === "adm" || p === "fn" || p === "cc" || p === "exam") ? p : "pay";
     const set = function (id, yes) { const e = $(id); if (e) e.classList.toggle("on", yes); };
-    set("pgPay", page === "pay"); set("pgCrm", page === "crm"); set("pgAdm", page === "adm"); set("pgFn", page === "fn"); set("pgCc", page === "cc");
-    set("navPay", page === "pay"); set("navCrm", page === "crm"); set("navAdm", page === "adm"); set("navFn", page === "fn"); set("navCc", page === "cc");
+    set("pgPay", page === "pay"); set("pgCrm", page === "crm"); set("pgAdm", page === "adm"); set("pgFn", page === "fn"); set("pgCc", page === "cc"); set("pgExam", page === "exam");
+    set("navPay", page === "pay"); set("navCrm", page === "crm"); set("navAdm", page === "adm"); set("navFn", page === "fn"); set("navCc", page === "cc"); set("navExam", page === "exam");
     /* what is inside CRM is listed only while CRM is the open section */
     set("crmSub", page === "crm");
     if (page === "crm") self.APP.crm.show(crmTab);
     if (page === "adm") self.APP.adm.onShow();
     if (page === "cc" && self.APP.cc) self.APP.cc.onShow();
+    if (page === "exam" && self.APP.exam) self.APP.exam.onShow();
     /* The subtitle belongs to whichever section is open. Written as a data-i18n key rather than
        as text, so applyLang() keeps it right when the language changes under it. */
-    const key = page === "pay" ? "subtitle" : page === "crm" ? "crm_sub" : page === "fn" ? "fn_sub" : page === "cc" ? "cc_sub" : "adm_sub";
+    const key = page === "pay" ? "subtitle" : page === "crm" ? "crm_sub" : page === "fn" ? "fn_sub" : page === "cc" ? "cc_sub" : page === "exam" ? "ex_sub" : "adm_sub";
     const sub = $("sub");
     if (sub) { sub.setAttribute("data-i18n", key); sub.textContent = t(key); }
     try { chrome.storage.local.set({ page: page }); } catch (e) {}
@@ -2830,6 +2925,7 @@
     if ($("navAdm")) $("navAdm").addEventListener("click", function () { if (hasSel()) return; showPage("adm"); });
     if ($("navFn")) $("navFn").addEventListener("click", function () { if (hasSel()) return; showPage("fn"); });
     if ($("navCc")) $("navCc").addEventListener("click", function () { if (hasSel()) return; showPage("cc"); });
+    if ($("navExam")) $("navExam").addEventListener("click", function () { if (hasSel()) return; showPage("exam"); });
     if ($("admRun")) $("admRun").addEventListener("click", self.APP.adm.run);
     if ($("admStop")) $("admStop").addEventListener("click", self.APP.adm.stop);
     if ($("admSeq")) $("admSeq").addEventListener("click", function () { self.APP.adm.setMode("sequential"); });

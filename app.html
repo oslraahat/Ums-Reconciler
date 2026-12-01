@@ -716,6 +716,22 @@
   #pgCc .btn.ccdanger{background:linear-gradient(90deg,#d6334f,#ff6b7d);color:#fff}
   #pgCc .ccoff{opacity:.5;pointer-events:none}
   @media (max-width:820px){ #pgCc .cctiles{grid-template-columns:repeat(3,minmax(0,1fr))} }
+  /* Exam Create (menus/exam) */
+  #pgExam fieldset{border:1px solid var(--line);border-radius:12px;padding:10px 14px 14px;margin:14px 0 0;min-width:0}
+  #pgExam legend{padding:0 6px;font-weight:700;font-size:12.5px;color:var(--mut)}
+  #pgExam .admgrid{gap:11px;margin-top:8px}
+  #pgExam .admgrid.four{grid-template-columns:repeat(4,minmax(0,1fr))}
+  @media (max-width:820px){ #pgExam .admgrid.four{grid-template-columns:1fr 1fr} }
+  #pgExam .extbl{width:100%;border-collapse:collapse;font-size:13px;margin-top:6px}
+  #pgExam .extbl th,#pgExam .extbl td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+  #pgExam .extbl .num{text-align:right;font-variant-numeric:tabular-nums}
+  #pgExam .exkv th{width:170px;color:var(--mut);font-weight:600}
+  #pgExam .extbl code{font-size:12.5px;overflow-wrap:anywhere}
+  #pgExam .exsub{margin-top:14px;font-weight:700;font-size:13px}
+  #pgExam .exmsg{border-radius:10px;padding:10px 12px;margin-top:10px;font-size:13px}
+  #pgExam .exmsg ul{margin:6px 0 0;padding-left:18px}
+  #pgExam .exmsg.no{border:1px solid var(--no);background:rgba(255,107,125,.06)}
+  #pgExam .exmsg.warn{border:1px solid var(--warn);background:rgba(255,180,84,.06)}
 </style>
 </head>
 <body>
@@ -742,6 +758,7 @@
         <button id="navAdm"><span class="ic">🎓</span><span data-i18n="nav_adm">New Admission</span></button>
         <button id="navFn"><span class="ic">🩺</span><span data-i18n="nav_fn">Function Check</span></button>
         <button id="navCc"><span class="ic">✂</span><span data-i18n="nav_cc">Course Cancel</span></button>
+        <button id="navExam"><span class="ic">📝</span><span data-i18n="nav_exam">Exam Create</span></button>
       </div>
     </div></nav>
     <div class="main">
@@ -1089,6 +1106,100 @@
       </div>
     </section>
 
+    <!-- Exam Create (menus/exam). 14.98.0: the form and a preview only — nothing is opened or sent.
+         The run, which WRITES to ums.osl.team / ums-N.osl.team, comes in the next versions. -->
+    <section id="pgExam" class="page">
+      <div class="wrap">
+        <div class="card">
+          <div class="ch"><h2 data-i18n="ex_h">Exam Create</h2></div>
+          <p class="hint" data-i18n="ex_intro" style="margin:0 0 6px"></p>
+
+          <fieldset><legend data-i18n="ex_g_basic"></legend>
+            <div class="admgrid four">
+              <div><label data-i18n="ex_servers_l"></label><input id="exServers" spellcheck="false" data-ph="ex_servers_ph"></div>
+              <div><label data-i18n="ex_type_l"></label><select id="exType"><option value="live" data-i18n="ex_type_live"></option><option value="practice" data-i18n="ex_type_practice"></option></select></div>
+              <div><label data-i18n="ex_mode_l"></label><select id="exMode"><option value="mcq" data-i18n="ex_mode_mcq"></option><option value="mcq_written" data-i18n="ex_mode_mcq_written"></option><option value="written_only" data-i18n="ex_mode_written_only"></option><option value="saq_only" data-i18n="ex_mode_saq_only"></option><option value="mcq_saq" data-i18n="ex_mode_mcq_saq"></option></select></div>
+              <div><label data-i18n="ex_ver_l"></label><select id="exVersion"><option value="both" data-i18n="ex_ver_both"></option><option value="bangla" data-i18n="ex_ver_bangla"></option><option value="english" data-i18n="ex_ver_english"></option></select></div>
+            </div>
+            <div class="admgrid four">
+              <div><label data-i18n="ex_org_l"></label><input id="exOrg" spellcheck="false"></div>
+              <div><label data-i18n="ex_session_l"></label><input id="exSession" spellcheck="false"></div>
+              <div><label data-i18n="ex_program_l"></label><input id="exProgram" spellcheck="false"></div>
+              <div><label data-i18n="ex_course_l"></label><input id="exCourse" spellcheck="false"></div>
+            </div>
+          </fieldset>
+
+          <fieldset data-exsec="mcq"><legend data-i18n="ex_g_mcq"></legend>
+            <div class="admgrid four">
+              <div><label data-i18n="ex_subtype_l"></label><select id="exMcqType"><option value="single" data-i18n="ex_subtype_single"></option><option value="multiple" data-i18n="ex_subtype_multiple"></option></select></div>
+              <div data-exsec="mcqS"><label data-i18n="ex_subject_l"></label><input id="exMcqSubject" spellcheck="false" data-ph="ex_subject_ph"></div>
+              <div><label data-i18n="ex_totalq_l"></label><input id="exTotalQ" spellcheck="false" inputmode="numeric"></div>
+              <div data-exsec="mcqS"><label data-i18n="ex_seq_l"></label><input id="exSeq" spellcheck="false" data-ph="ex_seq_ph"></div>
+            </div>
+            <div class="admgrid four" data-exsec="mcqM">
+              <div><label data-i18n="ex_subjects_l"></label><input id="exMcqSubjects" spellcheck="false" data-ph="ex_subjects_ph"></div>
+              <div><label data-i18n="ex_seqlist_l"></label><input id="exMcqSeqList" spellcheck="false" data-ph="ex_seqlist_ph"></div>
+              <div><label data-i18n="ex_comp_l"></label><input id="exMcqComp" spellcheck="false" data-ph="ex_comp_ph"></div>
+              <div><label data-i18n="ex_max_l"></label><input id="exMcqMax" spellcheck="false" inputmode="numeric"></div>
+            </div>
+            <div class="admgrid four">
+              <div><label data-i18n="ex_mpq_l"></label><input id="exMpq" spellcheck="false" inputmode="decimal"></div>
+              <div><label data-i18n="ex_neg_l"></label><input id="exNeg" spellcheck="false" inputmode="numeric"></div>
+              <div><label data-i18n="ex_full_l"></label><input id="exFull" spellcheck="false" data-ph="ex_full_ph" inputmode="decimal"></div>
+              <div data-exsec="mcqsaq"><label data-i18n="ex_dur_l"></label><input id="exDuration" spellcheck="false" inputmode="numeric"></div>
+            </div>
+          </fieldset>
+
+          <fieldset data-exsec="ow"><legend data-i18n="ex_g_ow"></legend>
+            <div class="admgrid four">
+              <div><label data-i18n="ex_subtype_l"></label><select id="exOwType"><option value="single" data-i18n="ex_subtype_single"></option><option value="multiple" data-i18n="ex_subtype_multiple"></option></select></div>
+              <div data-exsec="owS"><label data-i18n="ex_subject_l"></label><input id="exOwSubject" spellcheck="false" data-ph="ex_ow_subject_ph"></div>
+              <div><label data-i18n="ex_totalq_l"></label><input id="exOwTotalQ" spellcheck="false" inputmode="numeric"></div>
+              <div><label data-i18n="ex_full_l"></label><input id="exOwFull" spellcheck="false" inputmode="decimal"></div>
+            </div>
+            <div class="admgrid four" data-exsec="owM">
+              <div><label data-i18n="ex_subjects_l"></label><input id="exOwSubjects" spellcheck="false" data-ph="ex_ow_subjects_ph"></div>
+              <div><label data-i18n="ex_seqlist_l"></label><input id="exOwSeqList" spellcheck="false" data-ph="ex_seqlist_ph"></div>
+              <div><label data-i18n="ex_markslist_l"></label><input id="exOwMarksList" spellcheck="false" data-ph="ex_markslist_ph"></div>
+              <div><label data-i18n="ex_comp_l"></label><input id="exOwComp" spellcheck="false" data-ph="ex_comp_ph"></div>
+            </div>
+            <div class="admgrid four">
+              <div data-exsec="owM"><label data-i18n="ex_max_l"></label><input id="exOwMax" spellcheck="false" inputmode="numeric"></div>
+              <div><label data-i18n="ex_owdur_l"></label><input id="exOwDuration" spellcheck="false" inputmode="numeric"></div>
+              <div><label data-i18n="ex_uptype_l"></label><select id="exOwUploadType"><option value="10" data-i18n="ex_up_qwise"></option><option value="20" data-i18n="ex_up_split"></option></select></div>
+              <div><label data-i18n="ex_upmin_l"></label><input id="exOwUpload" spellcheck="false" inputmode="numeric"></div>
+            </div>
+          </fieldset>
+
+          <fieldset data-exsec="saq"><legend data-i18n="ex_g_saq"></legend>
+            <div class="admgrid four">
+              <div><label data-i18n="ex_subject_l"></label><input id="exSaqSubject" spellcheck="false" data-ph="ex_saq_subject_ph"></div>
+              <div><label data-i18n="ex_totalq_l"></label><input id="exSaqTotalQ" spellcheck="false" inputmode="numeric"></div>
+              <div><label data-i18n="ex_full_l"></label><input id="exSaqFull" spellcheck="false" inputmode="decimal"></div>
+            </div>
+          </fieldset>
+
+          <fieldset><legend data-i18n="ex_g_routine"></legend>
+            <div class="admgrid four">
+              <div><label data-i18n="ex_offset_l"></label><input id="exStartOffset" spellcheck="false" inputmode="numeric"></div>
+              <div><label data-i18n="ex_routine_l"></label><input id="exRoutine" spellcheck="false" inputmode="numeric"></div>
+            </div>
+          </fieldset>
+
+          <div class="row-actions" style="margin-top:16px;align-items:center;gap:10px;flex-wrap:wrap">
+            <span style="flex:1;min-width:8px"></span>
+            <button class="btn g" id="exReset" data-i18n="ex_reset"></button>
+            <button class="btn ok" id="exCheck" data-i18n="ex_check"></button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="ch"><h2 data-i18n="ex_preview_h"></h2><span class="badge" id="exState" style="margin-left:auto"></span></div>
+          <div id="exPreview"></div>
+        </div>
+      </div>
+    </section>
+
     <section id="pgFn" class="page">
       <div class="wrap">
         <div class="card">
@@ -1163,6 +1274,8 @@
   <script src="menus/fn/fn.js"></script>
   <script src="menus/cc/cc-core.js"></script>
   <script src="menus/cc/cc.js"></script>
+  <script src="menus/exam/exam-core.js"></script>
+  <script src="menus/exam/exam.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
