@@ -267,9 +267,9 @@ const APPJS = read("app.js");
   const start = body(RUN, "start");
   check("the run asks for submit exactly once", (start.match(/"submit"/g) || []).length === 1);
   const iDry = start.indexOf("if (opts.dry)"), iSub = start.indexOf('"submit"'), iFill = start.indexOf('"fill"');
-  check("…only after fill and after the dry run has returned", iFill > 0 && iDry > iFill && iSub > iDry && /if \(opts\.dry\) \{[\s\S]*?continue;/.test(start.slice(iDry, iSub)));
+  check("…only after fill and after the dry run has returned", iFill > 0 && iDry > iFill && iSub > iDry && /if \(opts\.dry\) \{[\s\S]*?return row;/.test(start.slice(iDry, iSub)));
   check("…and never inside a retry loop (no while / second for around it)", !/while\s*\(/.test(start));
-  check("the server is checked before the tab is moved", start.indexOf("canWrite(base)") > 0 && start.indexOf("canWrite(base)") < start.indexOf("ensureTab("));
+  check("the server is checked before the tab is moved", start.indexOf("canWrite(base)") > 0 && start.indexOf("canWrite(base)") < start.indexOf("go(tabId, base, CREATE)"));
   check("the page checks the server again before Submit", /canWrite\(location\.origin\)/.test(body(PAGE, "submit")));
   check("the page refuses to Submit when it cannot hear UMS's answer", /if \(!root\.jQuery\) return \{ ok: false, sent: false/.test(body(PAGE, "submit")));
   check("only the ten UMS pages of the flow are opened",
@@ -400,7 +400,7 @@ const docxTests = (async function () {
 {
   const RUN = read("menus/exam/exam-run.js"), PAGE = read("menus/exam/exam-page.js"), UI = read("menus/exam/exam.js");
   const start = RUN.slice(RUN.indexOf("async function start("));
-  check("the question file is settled before any server is touched", start.indexOf("questionFile(") > 0 && start.indexOf("questionFile(") < start.indexOf("ensureTab("));
+  check("the question file is settled before any server is touched", start.indexOf("questionFile(") > 0 && start.indexOf("questionFile(") < start.indexOf("openTab(") && start.indexOf("questionFile(") < start.indexOf("go(tabId"));
   check("…and a bad file stops the whole run", /const r = await questionFile\([\s\S]*?if \(!r\.ok\) \{[\s\S]*?return;/.test(start));
   check("import comes only after the exam was found", start.indexOf('step: "importQuestions"') > start.indexOf('"find"') && start.indexOf('"find"') > start.indexOf('"submit"'));
   check("the generator is reached only at its own address, without cookies", (RUN.match(/fetch\(/g) || []).length === 2 && (RUN.match(/credentials: "omit"/g) || []).length === 2 && /const GEN = "http:\/\/question\.tryasp\.net"/.test(RUN));
@@ -427,7 +427,7 @@ const docxTests = (async function () {
     start.indexOf('step: "importQuestions"') > start.indexOf("const after") && start.indexOf('step: "routine"') < start.indexOf("let stopped"));
   const loop = start.slice(start.indexOf("const after"), start.indexOf("if (stopped)"));
   check("a failed step ends that server's run (no step on top of a failed one)",
-    (loop.match(/stopped = true; break;/g) || []).length === 3 && /if \(!g\.ok\) \{[^}]*stopped = true; break; \}/.test(loop) && /if \(!r\.ok\) \{[\s\S]*?stopped = true; break;\s*\}/.test(loop) && /if \(stopped\) \{[\s\S]*?continue; \}/.test(start));
+    (loop.match(/stopped = true; break;/g) || []).length === 3 && /if \(!g\.ok\) \{[^}]*stopped = true; break; \}/.test(loop) && /if \(!r\.ok\) \{[\s\S]*?stopped = true; break;\s*\}/.test(loop) && /if \(stopped\) \{[\s\S]*?return row; \}/.test(start));
   check("Stop is honoured between these steps", /if \(state\.stop\) \{ row\.status = "stop"/.test(start.slice(start.indexOf("const after"))));
   check("'done' only after the permission", start.lastIndexOf('row.status = "done"') > start.indexOf('step: "permit"'));
   const openFor = PAGE.slice(PAGE.indexOf("async function openFor"), PAGE.indexOf("async function pressAndHear"));
@@ -510,7 +510,7 @@ const owTests = docxTests.then(async function () {
     const fit = q.indexOf("fitWritten(bytes, p, kind)");
     return fit > 0 && fit < q.indexOf("K.check(D, bytes, p)") && /if \(kind === "ow" \|\| kind === "saq"\)/.test(q) && /stripEnglish\(bytes, kind\)/.test(q);
   })());
-  check("both files are settled before any server", start.indexOf("questionFile(") < start.indexOf("ensureTab("));
+  check("both files are settled before any server", start.indexOf("questionFile(") < start.indexOf("openTab("));
   check("OW import only for an OW exam; the examiner permission for OW or SAQ", /p\.flags\.isWritten \? \[\{ path: IMPORT_OW/.test(start) && /p\.flags\.isWritten \|\| p\.flags\.isSaq \? \[\{ path: EXAMINER/.test(start));
   check("examiner permission comes after the online permission and before the routine",
     start.indexOf("EXAMINER") > start.indexOf("PERMIT, step") && start.indexOf("EXAMINER") < start.indexOf("ROUTINE, step"));
@@ -557,7 +557,7 @@ const saqTests = owTests.then(async function () {
 {
   const RUN = read("menus/exam/exam-run.js"), PAGE = read("menus/exam/exam-page.js"), UI = read("menus/exam/exam.js");
   const start = RUN.slice(RUN.indexOf("async function start("));
-  check("SAQ: its file and its PDFs are settled before any server", start.indexOf("writtenPdfs(") > 0 && start.indexOf("writtenPdfs(") < start.indexOf("ensureTab(") && /p\.flags\.isSaq \? \["saq"\]/.test(start));
+  check("SAQ: its file and its PDFs are settled before any server", start.indexOf("writtenPdfs(") > 0 && start.indexOf("writtenPdfs(") < start.indexOf("openTab(") && /p\.flags\.isSaq \? \["saq"\]/.test(start));
   check("SAQ: a missing or non-PDF file stops the whole run", /const pr = await writtenPdfs\([\s\S]*?if \(!pr\.ok\) \{[\s\S]*?return;/.test(start) && /if \(!D\.isPdf\(bytes\)\) return \{ ok: false/.test(RUN));
   check("SAQ: the question PDF of every version the exam has is required, solves optional",
     /key: "bn", sel: "#BanglaDocx"[^}]*need: function \(p\) \{ return p\.version !== "english"; \}/.test(RUN) &&
@@ -578,7 +578,87 @@ const saqTests = owTests.then(async function () {
   check("the UI hands the PDFs to the run", /pdfs: pdfs/.test(UI) && /bn: pick\("exPdfBn"\)/.test(UI));
 }
 
-saqTests.then(function () {
+/* ---- 14.105.0: several servers, run for real against stand-in Chrome APIs ----
+   exam-run.js is executed with fake chrome.tabs / windows / scripting. Each tab "loads" a URL a
+   moment after it is asked to (server 9 is not logged in), and every page step answers success
+   after a short wait, so overlapping steps show whether servers really run at once. */
+function runSim(o) {
+  const opt = o || {};
+  const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
+  const tabs = {}, listeners = [], calls = [], windows = [];
+  let nextId = 1, creates = 0, active = 0, maxActive = 0;
+  const chrome = {
+    runtime: { lastError: null },
+    tabs: {
+      create: async function () { creates++; if (opt.failCreateAt === creates) throw new Error("no more tabs"); const id = nextId++; tabs[id] = { id: id, url: "about:blank" }; return { id: id }; },
+      get: function (id, cb) { cb(tabs[id] ? { id: id, url: tabs[id].url } : undefined); },
+      update: function (id, u, cb) {
+        const url = /ums-9\./.test(u.url) ? "https://ums-9.osl.team/Account/Login?ReturnUrl=x" : u.url;
+        cb && cb();
+        setTimeout(function () { tabs[id].url = url; listeners.forEach((h) => h(id, { status: "loading" })); setTimeout(() => listeners.forEach((h) => h(id, { status: "complete" })), 5); }, 5);
+      },
+      onUpdated: { addListener: (h) => listeners.push(h), removeListener: (h) => { const i = listeners.indexOf(h); if (i >= 0) listeners.splice(i, 1); } }
+    },
+    windows: {
+      create: async function () { const id = nextId++; tabs[id] = { id: id, url: "about:blank" }; windows.push(id); return { id: 1000 + id, tabs: [{ id: id }] }; },
+      update: async function () {}, remove: async function (wid) { opt.removed = (opt.removed || []).concat(wid); }
+    },
+    scripting: {
+      executeScript: async function (d) {
+        if (d.files) return [];
+        const name = d.args[0], msg = d.args[1], url = tabs[d.target.tabId].url;
+        calls.push({ name: name, url: url });
+        active++; maxActive = Math.max(maxActive, active);
+        await sleepMs(30);
+        active--;
+        const r = name === "find" ? { ok: true, exam: { examId: "77", examCode: "E77", examName: msg.name } }
+          : name === "routine" ? { ok: true, sent: true, start: msg.window.start, end: msg.window.end }
+          : name === "fill" ? { ok: true, log: ["filled"] } : { ok: true, sent: true };
+        return [{ result: r }];
+      }
+    }
+  };
+  const self = { APP: {}, UMSEXAM: E, UMSEXAMDOCX: D };
+  new Function("self", "chrome", read("menus/exam/exam-run.js"))(self, chrome);
+  return { R: self.APP.examRun, calls: calls, stats: function () { return { maxActive: maxActive, creates: creates, windows: windows.length }; } };
+}
+const multiTests = saqTests.then(async function () {
+  const bytes = await docx(genDoc(["Phy", "Phy"]));
+  const file = { name: "q.docx", size: bytes.length, arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length) };
+  const vp = (servers) => E.validate({ servers: servers, examType: "live", examMode: "mcq", mcqSubject: "Physics", totalQuestions: 2, durationMinutes: 10 }).p;
+  const go = async (sim, p, dry, show) => { const rows = [], logs = []; await sim.R.start({ p: p, dry: dry, show: show, files: { mcq: file }, log: (k, t) => logs.push(t), result: (r) => rows.push(r) }); return { rows: rows, logs: logs }; };
+
+  let sim = runSim();
+  let out = await go(sim, vp("2, 3"), true, true);
+  check("dry run on two servers: both 'dry', nothing submitted", out.rows.length === 2 && out.rows.every((r) => r.status === "dry") && !sim.calls.some((c) => c.name === "submit"), J(out.rows));
+  check("…and the two ran at the same time (their page steps overlapped)", sim.stats().maxActive === 2, J(sim.stats()));
+  check("…each in its own tab", sim.stats().creates === 2);
+
+  sim = runSim();
+  out = await go(sim, vp("2, 3, 9"), false, true);
+  const by = {}; out.rows.forEach((r) => { by[r.server] = r; });
+  check("live on three servers: 2 and 3 done, 9 (not logged in) failed — and did not stop the others", by["2"] && by["2"].status === "done" && by["3"].status === "done" && by["9"].status === "fail" && /login/.test(by["9"].why), J(out.rows));
+  check("…Submit pressed once per server that got that far (2), never on 9", sim.calls.filter((c) => c.name === "submit").length === 2 && !sim.calls.some((c) => c.name === "submit" && /ums-9/.test(c.url)));
+  check("…each server's steps ran on its own server's pages", sim.calls.filter((c) => c.name === "routine").map((c) => (c.url.match(/ums-\d+/) || [""])[0]).sort().join() === "ums-2,ums-3");
+  check("…every log line of a server names that server", out.logs.filter((l) => /filled|Submit$/.test(l)).every((l) => /^https:\/\/ums-\d+\.osl\.team · /.test(l)), J(out.logs.slice(0, 6)));
+
+  sim = runSim({ failCreateAt: 2 });
+  out = await go(sim, vp("2, 3"), true, true);
+  check("tabs cannot all be opened → one after another, still both servers", out.rows.length === 2 && out.rows.every((r) => r.status === "dry") && out.logs.some((l) => /একটার পর একটা/.test(l)) && sim.stats().maxActive === 1, J(out.rows));
+
+  const hopt = {};
+  sim = runSim(hopt);
+  out = await go(sim, vp("2, 3"), true, false);
+  check("Headless: one off-screen window per server, all closed at the end", sim.stats().windows === 2 && (hopt.removed || []).length === 2 && out.rows.every((r) => r.status === "dry"), J({ s: sim.stats(), removed: hopt.removed }));
+
+  sim = runSim();
+  const pr = sim.R.start({ p: vp("2, 3"), dry: false, show: true, files: { mcq: file }, log: () => {}, result: (r) => out.rows.push(r) });
+  out.rows = []; sim.R.stop(); await pr;
+  check("Stop before the servers start: nothing submitted", !sim.calls.some((c) => c.name === "submit"));
+  check("a second Run while one runs is ignored", (function () { const s2 = runSim(); const a = s2.R.start({ p: vp("2"), dry: true, show: true, files: { mcq: file }, log: () => {}, result: () => {} }); const b = s2.R.start({ p: vp("2"), dry: true, show: true, files: { mcq: file }, log: () => {}, result: () => {} }); return s2.R.isRunning() && a && b; })());
+});
+
+multiTests.then(function () {
   console.log(fail ? "\n" + fail + " FAILED" : "\nসব ঠিক আছে");
   process.exit(fail ? 1 : 0);
 }, function (e) { console.log("FAIL  the docx tests threw: " + ((e && e.stack) || e)); process.exit(1); });

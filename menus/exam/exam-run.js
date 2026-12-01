@@ -17,7 +17,8 @@
  * Only ums.osl.team / ums-N.osl.team (exam-core canWrite), checked before the tab is moved and
  * again inside the page before every write. Runs from the app page rather than background.js: the
  * tab APIs are the same, and the run belongs to the page that started it.
- * MCQ, Online Written (14.103.0) and SAQ (14.104.0); servers one after another. */
+ * MCQ, Online Written (14.103.0) and SAQ (14.104.0). Several servers run at once, one tab each
+ * (14.105.0); if the tabs cannot be opened, one after another in single tabs. */
 (function () {
   "use strict";
   var A = self.APP || (self.APP = {});
@@ -30,22 +31,27 @@
     IMPORT_PDF = "/Exam/ExamWrittenQuestion/ImportWrittenQuestion";
   const sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
 
-  let tab = { tabId: null, winId: null };
   let state = null;   // { stop } while running
+  let headless = [];  // off-screen windows this run opened, closed when it ends
 
   function getTab(id) { return new Promise(function (res) { try { chrome.tabs.get(id, function (t) { res(chrome.runtime.lastError ? null : t); }); } catch (e) { res(null); } }); }
-  async function ensureTab(show) {
-    if (tab.tabId != null && await getTab(tab.tabId)) return tab.tabId;
+  /* A fresh tab for one server. Browser: a tab in the user's window (left open at the end, so a dry
+     run's filled form can be read). Headless: its own off-screen — not minimized — window, so the
+     page's timers are not throttled; closed when the run ends. */
+  async function openTab(show) {
     if (show === false) {
       let win;
       try { win = await chrome.windows.create({ url: "about:blank", focused: false, left: 30000, top: 30000, width: 1100, height: 800 }); }
       catch (e) { win = await chrome.windows.create({ url: "about:blank", focused: false, state: "minimized" }); }
-      tab = { tabId: win && win.tabs && win.tabs[0] && win.tabs[0].id, winId: win.id };
-    } else {
-      const tb = await chrome.tabs.create({ url: "about:blank", active: true });
-      tab = { tabId: tb.id, winId: null };
+      headless.push(win.id);
+      return { tabId: win && win.tabs && win.tabs[0] && win.tabs[0].id, winId: win.id };
     }
-    return tab.tabId;
+    const tb = await chrome.tabs.create({ url: "about:blank", active: true });
+    return { tabId: tb.id, winId: null };
+  }
+  async function closeHeadless() {
+    const ids = headless; headless = [];
+    for (let i = 0; i < ids.length; i++) { try { await chrome.windows.remove(ids[i]); } catch (e) {} }
   }
   /* Navigate and wait for THIS navigation's "complete" (a "loading" must be seen first), as
      background.js ccLoadBy does. → "complete" | "timeout" | "gone" */
@@ -193,93 +199,130 @@
         }
         pdfs = pr.list;
       }
-      for (let i = 0; i < p.servers.length; i++) {
-        const sv = p.servers[i], base = sv.base;
+      /* One server, start to finish, in its own tab. Everything it reports carries its address,
+         because with several servers the log lines interleave. */
+      const runServer = async function (sv, tabId) {
+        const base = sv.base;
         const row = { server: sv.server, base: base, name: name, status: "fail", why: "" };
-        if (state.stop) { row.status = "stop"; row.why = "থামানো হয়েছে"; opts.result(row); continue; }
-        if (!X().canWrite(base)) { row.why = "এই সার্ভারে লেখা চলে না: " + base; opts.result(row); continue; }
-        log("info", base + " · Create Exam খুলছি");
-        const tabId = await ensureTab(opts.show);
-        let g = await go(tabId, base, CREATE);
-        if (!g.ok) { row.why = g.why; opts.result(row); if (g.code === "login") log("no", g.why); continue; }
+        try {
+          if (state.stop) { row.status = "stop"; row.why = "থামানো হয়েছে"; return row; }
+          if (!X().canWrite(base)) { row.why = "এই সার্ভারে লেখা চলে না: " + base; return row; }
+          log("info", base + " · Create Exam খুলছি");
+          let g = await go(tabId, base, CREATE);
+          if (!g.ok) { row.why = g.why; if (g.code === "login") log("no", g.why); return row; }
 
-        const f = await step(tabId, "fill", { p: p, name: name }, 90000);
-        (f.log || []).forEach(function (l) { log("mut", "  " + l); });
-        (f.warnings || []).forEach(function (w) { log("warn", "  পাতার আপত্তি: " + w); });
-        if (!f.ok) { row.why = f.why; log("no", base + " · " + f.why); opts.result(row); continue; }
+          const f = await step(tabId, "fill", { p: p, name: name }, 90000);
+          (f.log || []).forEach(function (l) { log("mut", base + " ·   " + l); });
+          (f.warnings || []).forEach(function (w) { log("warn", base + " ·   পাতার আপত্তি: " + w); });
+          if (!f.ok) { row.why = f.why; log("no", base + " · " + f.why); return row; }
 
-        if (opts.dry) {
-          row.status = "dry"; row.why = "Form পূরণ হয়েছে, Submit চাপা হয়নি";
-          log("ok", base + " · মহড়া ঠিক — form পূরণ হয়েছে, Submit চাপা হয়নি");
-          opts.result(row); continue;
-        }
-        if (state.stop) { row.status = "stop"; row.why = "Submit-এর আগে থামানো হয়েছে"; opts.result(row); continue; }
-
-        log("info", base + " · Submit");
-        const s = await step(tabId, "submit", {}, 40000);
-        if (!s.ok) {
-          row.status = s.sent === null ? "unsure" : "fail"; row.why = s.why;
-          log(row.status === "unsure" ? "warn" : "no", base + " · " + s.why);
-          opts.result(row); continue;
-        }
-        log("ok", base + " · UMS: exam তৈরি হয়েছে" + (s.message ? " (" + s.message + ")" : ""));
-
-        g = await go(tabId, base, LIST);
-        if (!g.ok) { row.status = "unsure"; row.why = "তৈরি হয়েছে, কিন্তু exam list খোলা গেল না: " + g.why; opts.result(row); continue; }
-        const fd = await step(tabId, "find", { p: p, name: name }, 60000);
-        if (!fd.ok) { row.status = "unsure"; row.why = "তৈরি হয়েছে, কিন্তু list-এ খুঁজে পাওয়া গেল না: " + fd.why; log("warn", base + " · " + row.why); opts.result(row); continue; }
-        row.exam = fd.exam;
-        const made = "Exam Id " + fd.exam.examId + " · Code " + fd.exam.examCode;
-        log("ok", base + " · " + made);
-
-        let done = made;
-
-        /* After the exam: its questions (MCQ, Online Written), the question set, the online
-           permission, the examiner permission (Online Written), then the routine. A step that
-           fails ends this server's run there — the next one would only fail on top of it. */
-        const after = [].concat(
-          p.flags.isMcq ? [{ path: IMPORT, step: "importQuestions", kind: "mcq", label: "MCQ question import", ms: 400000 }] : [],
-          p.flags.isWritten ? [{ path: IMPORT_OW, step: "importQuestions", kind: "ow", label: "Online Written question import", ms: 400000 }] : [],
-          p.flags.isSaq ? [{ path: IMPORT_SAQ, step: "importSaq", kind: "saq", label: "SAQ question import", ms: 400000 },
-                           { path: IMPORT_PDF, step: "importPdf", label: "Written PDF import", ms: 400000 }] : [],
-          [{ path: QSET, step: "qset", label: "Question Set", ms: 400000 },
-           { path: PERMIT, step: "permit", label: "Online Permission", ms: 90000 }],
-          p.flags.isWritten || p.flags.isSaq ? [{ path: EXAMINER, step: "examiner", label: "Examiner Permission", ms: 90000 }] : [],
-          [{ path: ROUTINE, step: "routine", label: "Routine publish", ms: 120000 }]
-        );
-        let stopped = false;
-        for (let k = 0; k < after.length; k++) {
-          const a = after[k];
-          if (state.stop) { row.status = "stop"; row.why = done + " · " + a.label + "-এর আগে থামানো হয়েছে"; stopped = true; break; }
-          log("info", base + " · " + a.label);
-          g = await go(tabId, base, a.path);
-          if (!g.ok) { row.why = done + " · কিন্তু " + a.label + " পাতা খোলা গেল না: " + g.why; stopped = true; break; }
-          const msg = { p: p, exam: fd.exam, timeout: 180000 };
-          if (a.kind) { msg.kind = a.kind; msg.b64 = qf[a.kind].b64; msg.fileName = qf[a.kind].fileName; }
-          if (a.step === "examiner") msg.stamp = X().fmtStamp(Date.now());
-          if (a.step === "importPdf") msg.pdfs = pdfs;
-          /* The routine opens `startOffsetMinutes` from NOW — this step — in Dhaka time, so the
-             minutes the earlier steps took are never eaten out of the window. */
-          if (a.step === "routine") { msg.window = X().routineWindow(Date.now(), p); log("mut", "  " + msg.window.start + " → " + msg.window.end + " (Dhaka time)"); }
-          const r = await step(tabId, a.step, msg, a.ms);
-          if (r.ok && a.step === "routine") row.routine = { start: r.start, end: r.end };
-          if (!r.ok) {
-            row.status = r.sent === null ? "unsure" : "fail";
-            row.why = done + " · কিন্তু " + (row.status === "unsure" ? r.why : a.label + " হয়নি: " + r.why);
-            stopped = true; break;
+          if (opts.dry) {
+            row.status = "dry"; row.why = "Form পূরণ হয়েছে, Submit চাপা হয়নি";
+            log("ok", base + " · মহড়া ঠিক — form পূরণ হয়েছে, Submit চাপা হয়নি");
+            return row;
           }
-          done += " · " + a.label;
-          log("ok", base + " · " + a.label + " হয়েছে" + (r.message ? " (" + r.message + ")" : ""));
+          if (state.stop) { row.status = "stop"; row.why = "Submit-এর আগে থামানো হয়েছে"; return row; }
+
+          log("info", base + " · Submit");
+          row.submitted = true;   // from here on, an unforeseen error means "unsure", never "failed"
+          const s = await step(tabId, "submit", {}, 40000);
+          if (!s.ok) {
+            row.status = s.sent === null ? "unsure" : "fail"; row.why = s.why;
+            log(row.status === "unsure" ? "warn" : "no", base + " · " + s.why);
+            return row;
+          }
+          log("ok", base + " · UMS: exam তৈরি হয়েছে" + (s.message ? " (" + s.message + ")" : ""));
+
+          g = await go(tabId, base, LIST);
+          if (!g.ok) { row.status = "unsure"; row.why = "তৈরি হয়েছে, কিন্তু exam list খোলা গেল না: " + g.why; return row; }
+          const fd = await step(tabId, "find", { p: p, name: name }, 60000);
+          if (!fd.ok) { row.status = "unsure"; row.why = "তৈরি হয়েছে, কিন্তু list-এ খুঁজে পাওয়া গেল না: " + fd.why; log("warn", base + " · " + row.why); return row; }
+          row.exam = fd.exam;
+          const made = "Exam Id " + fd.exam.examId + " · Code " + fd.exam.examCode;
+          log("ok", base + " · " + made);
+
+          let done = made;
+
+          /* After the exam: its questions (MCQ, Online Written, SAQ and its PDFs), the question set,
+             the online permission, the examiner permission (Online Written / SAQ), then the routine.
+             A step that fails ends this server's run there — the next one would only fail on top. */
+          const after = [].concat(
+            p.flags.isMcq ? [{ path: IMPORT, step: "importQuestions", kind: "mcq", label: "MCQ question import", ms: 400000 }] : [],
+            p.flags.isWritten ? [{ path: IMPORT_OW, step: "importQuestions", kind: "ow", label: "Online Written question import", ms: 400000 }] : [],
+            p.flags.isSaq ? [{ path: IMPORT_SAQ, step: "importSaq", kind: "saq", label: "SAQ question import", ms: 400000 },
+                             { path: IMPORT_PDF, step: "importPdf", label: "Written PDF import", ms: 400000 }] : [],
+            [{ path: QSET, step: "qset", label: "Question Set", ms: 400000 },
+             { path: PERMIT, step: "permit", label: "Online Permission", ms: 90000 }],
+            p.flags.isWritten || p.flags.isSaq ? [{ path: EXAMINER, step: "examiner", label: "Examiner Permission", ms: 90000 }] : [],
+            [{ path: ROUTINE, step: "routine", label: "Routine publish", ms: 120000 }]
+          );
+          let stopped = false;
+          for (let k = 0; k < after.length; k++) {
+            const a = after[k];
+            if (state.stop) { row.status = "stop"; row.why = done + " · " + a.label + "-এর আগে থামানো হয়েছে"; stopped = true; break; }
+            log("info", base + " · " + a.label);
+            g = await go(tabId, base, a.path);
+            if (!g.ok) { row.why = done + " · কিন্তু " + a.label + " পাতা খোলা গেল না: " + g.why; stopped = true; break; }
+            const msg = { p: p, exam: fd.exam, timeout: 180000 };
+            if (a.kind) { msg.kind = a.kind; msg.b64 = qf[a.kind].b64; msg.fileName = qf[a.kind].fileName; }
+            if (a.step === "examiner") msg.stamp = X().fmtStamp(Date.now());
+            if (a.step === "importPdf") msg.pdfs = pdfs;
+            /* The routine opens `startOffsetMinutes` from NOW — this step — in Dhaka time, so the
+               minutes the earlier steps took are never eaten out of the window. */
+            if (a.step === "routine") { msg.window = X().routineWindow(Date.now(), p); log("mut", base + " ·   " + msg.window.start + " → " + msg.window.end + " (Dhaka time)"); }
+            const r = await step(tabId, a.step, msg, a.ms);
+            if (r.ok && a.step === "routine") row.routine = { start: r.start, end: r.end };
+            if (!r.ok) {
+              row.status = r.sent === null ? "unsure" : "fail";
+              row.why = done + " · কিন্তু " + (row.status === "unsure" ? r.why : a.label + " হয়নি: " + r.why);
+              stopped = true; break;
+            }
+            done += " · " + a.label;
+            log("ok", base + " · " + a.label + " হয়েছে" + (r.message ? " (" + r.message + ")" : ""));
+          }
+          if (stopped) { log(row.status === "unsure" ? "warn" : "no", base + " · " + row.why); return row; }
+          row.status = "done"; row.why = done + " — সব হয়েছে" + (row.routine ? " · routine " + row.routine.start + " → " + row.routine.end : "");
+          return row;
+        } catch (e) {
+          /* Something this run did not foresee. Whether the server got anything is not known. */
+          row.status = row.submitted ? "unsure" : "fail";
+          row.why = (row.why ? row.why + " · " : "") + "অপ্রত্যাশিত সমস্যা: " + ((e && e.message) || e) + " — UMS-এ দেখো";
+          log("warn", base + " · " + row.why);
+          return row;
         }
-        if (stopped) { log(row.status === "unsure" ? "warn" : "no", base + " · " + row.why); opts.result(row); continue; }
-        row.status = "done"; row.why = done + " — সব হয়েছে" + (row.routine ? " · routine " + row.routine.start + " → " + row.routine.end : "");
-        opts.result(row);
+      };
+
+      /* Several servers run at once, each in its own tab (Headless: its own off-screen window, so
+         no server's page sits in a throttled background tab of another's window). If the tabs
+         cannot all be opened, the run falls back to one tab, one server after another — as EXAM
+         V5 did. One server's trouble never stops another's run. */
+      const list = p.servers;
+      let tabs = null;
+      if (list.length > 1) {
+        try {
+          tabs = [];
+          for (let i = 0; i < list.length; i++) tabs.push(await openTab(opts.show));
+          log("info", "একসাথে " + list.length + "টা server, প্রতিটা আলাদা " + (opts.show === false ? "window" : "tab") + "-এ");
+        } catch (e) {
+          log("warn", "আলাদা tab খোলা গেল না (" + ((e && e.message) || e) + ") — একটার পর একটা চালাচ্ছি");
+          tabs = null;
+        }
+      }
+      if (tabs) {
+        await Promise.all(list.map(function (sv, i) {
+          return runServer(sv, tabs[i].tabId).then(function (row) { opts.result(row); });
+        }));
+      } else {
+        for (let i = 0; i < list.length; i++) {
+          const t = await openTab(opts.show);
+          opts.result(await runServer(list[i], t.tabId));
+        }
       }
     } catch (e) {
       log("no", "Run থেমে গেছে: " + (e && e.message || e));
     } finally {
       state = null;
-      if (opts.show === false && tab.winId != null) { try { await chrome.windows.remove(tab.winId); } catch (e) {} tab = { tabId: null, winId: null }; }
+      await closeHeadless();
     }
   }
   function stop() { if (state) state.stop = true; }
