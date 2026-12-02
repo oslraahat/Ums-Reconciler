@@ -685,6 +685,20 @@
     const cs = getComputedStyle(el), r = el.getBoundingClientRect();
     return cs.display !== "none" && cs.visibility !== "hidden" && r.width > 0 && r.height > 0;
   }
+  /* The routine's table of rows (Program-Session, Course, Branch/Zone, Campus, Batch Type, Who Will
+     Get It, Total Student, Exam, Unique Set, Action). The page adds each exam as tr.trRoutineDetails
+     (and a running-total row under it, which is not one). Columns are found by their header text. */
+  function routineTable() { return [].find.call(document.querySelectorAll("table"), function (t) { return /Total Student/i.test(txt(t.querySelector("thead") || t)); }) || null; }
+  function routineRows() { const t = routineTable(); return t ? [].slice.call(t.querySelectorAll("tr.trRoutineDetails")) : []; }
+  function readRoutineRow(tr) {
+    const t = routineTable();
+    const head = t ? [].map.call(t.querySelectorAll("thead th"), txt) : [];
+    const cells = [].map.call(tr.children, txt);
+    const col = function (name) { const i = head.findIndex(function (h) { return h.toLowerCase() === name.toLowerCase(); }); return i >= 0 ? (cells[i] || "") : ""; };
+    const n = Number(String(col("Total Student")).replace(/[,\s]/g, ""));
+    return { branches: col("Branch/Zone"), campuses: col("Campus"), batchType: col("Batch Type"), who: col("Who Will Get It"),
+      students: col("Total Student") === "" ? NaN : n, examCell: col("Exam"), uniqueSet: col("Unique Set") };
+  }
   async function routine(msg) {
     try {
       if (!X.canWrite(location.origin)) return { ok: false, sent: false, why: "এই সার্ভারে লেখা চলে না: " + location.origin };
@@ -730,17 +744,30 @@
 
       const addBtn = q("#btnAddRoutineDetails");
       if (!addBtn) return { ok: false, sent: false, why: "Modal-এর Add বাটন (#btnAddRoutineDetails) পাতায় নেই" };
-      const added = hear(/AddNewExamRoutineDetails/i, 20000);
+      const rowsBefore = routineRows().length;
+      const added = hear(/AddNewExamRoutineDetails/i, 30000);
       addBtn.click();
       const ad = await added;
       if (!ad) return { ok: false, sent: false, why: "Exam-এর সারি যোগ করার পর UMS উত্তর দেয়নি" };
       if (ad.status >= 400 || (ad.json && Object.prototype.hasOwnProperty.call(ad.json, "IsSuccess") && ad.json.IsSuccess !== true)) {
         return { ok: false, sent: false, why: "Exam-এর সারি যোগ হয়নি — UMS: " + ((ad.json && ad.json.Message) || ("HTTP " + ad.status + " " + ad.text)) };
       }
+      /* The row must be in the table before anything is published. On ums-4 (02 Dec 2026) the
+         answer took over four seconds; the old code waited only for the modal to close and could
+         have published a routine with no row in it. Then: who gets it, and how many. */
+      const row = await waitFor(function () { const r = routineRows(); return r.length > rowsBefore ? r[r.length - 1] : null; }, 20000);
+      if (!row) return { ok: false, sent: false, why: "Exam-এর সারি routine-এর table-এ আসেনি — publish করা হয়নি" };
+      const who = readRoutineRow(row);
+      if (who.examCell.replace(/\s+/g, "").indexOf("[" + String(msg.exam.examCode).trim() + "]") !== 0) {
+        return { ok: false, sent: false, why: "Table-এর নতুন সারি অন্য exam-এর (" + who.examCell + ") — publish করা হয়নি" };
+      }
+      if (!(who.students > 0)) {
+        return { ok: false, sent: false, why: "এই routine কেউ পাবে না (Total Student " + (isNaN(who.students) ? "পড়া যায়নি" : who.students) + ") — publish করা হয়নি", who: who };
+      }
       await waitFor(function () { return isShown(q("#modalRoutineDetails")) ? null : true; }, 8000);
 
       const pub = await pressAndHear("#btnCreateAndPublishRoutine", /CreateOrEdit/i, 30000, "Routine publish");
-      return Object.assign(pub, { start: w.start, end: w.end });
+      return Object.assign(pub, { start: w.start, end: w.end, who: who });
     } catch (e) { return { ok: false, sent: null, why: "Routine-এ সমস্যা: " + (e && e.message || e) }; }
   }
 

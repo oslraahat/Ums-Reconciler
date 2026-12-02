@@ -271,7 +271,9 @@
                minutes the earlier steps took are never eaten out of the window. */
             if (a.step === "routine") { msg.window = X().routineWindow(Date.now(), p); log("mut", base + " ·   " + msg.window.start + " → " + msg.window.end + " (Dhaka time)"); }
             const r = await step(tabId, a.step, msg, a.ms);
-            if (r.ok && a.step === "routine") row.routine = { start: r.start, end: r.end };
+            /* who the routine reaches — read off its table row before publishing (14.110.0) */
+            if (r.who) log(r.ok ? "mut" : "warn", base + " ·   routine পাবে: " + r.who.branches + " · " + r.who.campuses + " · " + r.who.who + " · " + (isNaN(r.who.students) ? "?" : r.who.students) + " জন ছাত্র");
+            if (r.ok && a.step === "routine") row.routine = { start: r.start, end: r.end, students: r.who ? r.who.students : null };
             if (!r.ok) {
               row.status = r.sent === null ? "unsure" : "fail";
               row.why = done + " · কিন্তু " + (row.status === "unsure" ? r.why : a.label + " হয়নি: " + r.why);
@@ -281,7 +283,7 @@
             log("ok", base + " · " + a.label + " হয়েছে" + (r.message ? " (" + r.message + ")" : ""));
           }
           if (stopped) { log(row.status === "unsure" ? "warn" : "no", base + " · " + row.why); return row; }
-          row.status = "done"; row.why = done + " — সব হয়েছে" + (row.routine ? " · routine " + row.routine.start + " → " + row.routine.end : "");
+          row.status = "done"; row.why = done + " — সব হয়েছে" + (row.routine ? " · routine " + row.routine.start + " → " + row.routine.end + (row.routine.students ? " · " + row.routine.students + " জন ছাত্র" : "") : "");
           return row;
         } catch (e) {
           /* Something this run did not foresee. Whether the server got anything is not known. */

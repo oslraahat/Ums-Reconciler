@@ -482,7 +482,7 @@ const docxTests = (async function () {
   check("a refused row stops before publish", R.indexOf("Exam-এর সারি যোগ হয়নি") > 0 && R.indexOf("Exam-এর সারি যোগ হয়নি") < R.indexOf("#btnCreateAndPublishRoutine"));
   check("…and a JSON 'IsSuccess: true' row answer is not taken for an error (EXAM V5 did)", /ad\.json\.IsSuccess !== true/.test(R));
   check("publish: one press, read by isSuccess (IsSuccess or Issuccess)", (PAGE.match(/"#btnCreateAndPublishRoutine"/g) || []).length === 1 && /pressAndHear\("#btnCreateAndPublishRoutine", \/CreateOrEdit\/i/.test(R) && /X\.isSuccess\(j\)/.test(PAGE));
-  check("the routine's times are reported back", /row\.routine = \{ start: r\.start, end: r\.end \}/.test(start));
+  check("the routine's times (and how many students get it) are reported back", /row\.routine = \{ start: r\.start, end: r\.end, students: r\.who \? r\.who\.students : null \}/.test(start));
   const pp = E.validate({ servers: "4", examType: "live", examMode: "mcq", mcqSubject: "Physics", totalQuestions: 10, durationMinutes: 20, startOffsetMinutes: 10, routineDurationMinutes: 30 }).p;
   const w1 = E.routineWindow(Date.UTC(2026, 11, 1, 17, 55, 0), pp);
   check("a window across Dhaka midnight", w1.start === "02/12/2026 12:05 AM" && w1.end === "02/12/2026 12:35 AM", J(w1));
@@ -732,7 +732,37 @@ const liveTests = multiTests.then(async function () {
   check("isShown: by display, visibility and size — not offsetParent", !/offsetParent/.test(IS) && /cs\.display !== "none"/.test(IS) && /r\.width > 0 && r\.height > 0/.test(IS));
 });
 
-liveTests.then(function () {
+/* ---- 14.110.0: the routine is checked for who gets it before it is published ----
+   ums-4, 02 Dec 2026: with no Branch picked the UMS takes ALL branches — 39 branches, 42 campuses,
+   275 batches, 17,162 students — and the Add answer took over four seconds, while the old code
+   waited only for the modal to close before pressing Create & Publish. */
+const routineTests = liveTests.then(async function () {
+  const PAGE = read("menus/exam/exam-page.js"), RUN = read("menus/exam/exam-run.js");
+  const R = PAGE.slice(PAGE.indexOf("async function routine("), PAGE.indexOf("root.UMSEXAMPAGE ="));
+  const iRow = R.indexOf("routineRows(); return r.length > rowsBefore"), iPub = R.indexOf("#btnCreateAndPublishRoutine");
+  check("routine: waits for the NEW row in the table before anything else", R.indexOf("const rowsBefore = routineRows().length") > 0 && iRow > 0 && iRow < iPub);
+  check("routine: no row → no publish", /if \(!row\) return \{ ok: false, sent: false/.test(R) && R.indexOf("if (!row) return") < iPub);
+  check("routine: the row must be this exam's ([code] lead)", /who\.examCell\.replace\(\/\\s\+\/g, ""\)\.indexOf\("\[" \+ String\(msg\.exam\.examCode\)\.trim\(\) \+ "\]"\) !== 0/.test(R) && R.indexOf("who.examCell") < iPub);
+  check("routine: Total Student 0 or unreadable → no publish", /if \(!\(who\.students > 0\)\) \{/.test(R) && R.indexOf("who.students > 0") < iPub);
+  check("routine: who gets it is reported with the result", /Object\.assign\(pub, \{ start: w\.start, end: w\.end, who: who \}\)/.test(R) && /routine পাবে: /.test(RUN));
+
+  /* readRoutineRow, run against a stand-in of the table ums-4 produced */
+  const g4 = { UMSEXAM: E };
+  const head = ["Program-Session", "Course", "Branch/Zone", "Campus", "Batch Type", "Who Will Get It", "Total Student", "Exam", "Unique Set", "Action"];
+  const cells = ["EAP-2025", "Engineering Full Course 2025 [Offline]", "39 Branches", "42 Campuses", "3 Days", "275 Batches", "17,162", "[104 ] 20261201 150033 Live MCQ -01", "MCQ 1 (1)", ""];
+  const el = (t) => ({ textContent: t });
+  const tr = { children: cells.map(el) };
+  const table = { querySelector: (s) => (s === "thead" ? el(head.join(" ")) : null), querySelectorAll: (s) => (s === "thead th" ? head.map(el) : s === "tr.trRoutineDetails" ? [tr] : []) };
+  const doc = { querySelector: () => null, querySelectorAll: (s) => (s === "table" ? [table] : []) };
+  new Function("self", "document", "location", "getComputedStyle", PAGE.replace("root.UMSEXAMPAGE = {", "root.UMSEXAMPAGE = { _read: readRoutineRow, _rows: routineRows,"))(g4, doc, { origin: "https://ums-4.osl.team", pathname: "/" }, () => ({}));
+  const who = g4.UMSEXAMPAGE._read(tr);
+  check("readRoutineRow: columns by header — 39 Branches · 42 Campuses · 275 Batches · 17162 students", who.branches === "39 Branches" && who.campuses === "42 Campuses" && who.who === "275 Batches" && who.students === 17162 && /^\[104 \]/.test(who.examCell), J(who));
+  check("routineRows: only tr.trRoutineDetails (not the running-total row)", g4.UMSEXAMPAGE._rows().length === 1);
+  const empty = g4.UMSEXAMPAGE._read({ children: cells.map((c, i) => el(i === 6 ? "" : c)) });
+  check("readRoutineRow: an empty Total Student is NaN, which blocks the publish", isNaN(empty.students));
+});
+
+routineTests.then(function () {
   console.log(fail ? "\n" + fail + " FAILED" : "\nসব ঠিক আছে");
   process.exit(fail ? 1 : 0);
 }, function (e) { console.log("FAIL  the docx tests threw: " + ((e && e.stack) || e)); process.exit(1); });
