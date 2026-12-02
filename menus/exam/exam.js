@@ -31,9 +31,143 @@
     X().FIELDS.forEach(function (f) {
       const el = $(f.id); if (!el) return;
       const val = v && v[f.id] != null ? String(v[f.id]) : (f.def || "");
+      if (el.getAttribute && el.getAttribute("data-cascade")) { keepOption(el, val); return; }
       if (el.tagName === "SELECT" && ![].some.call(el.options, function (o) { return o.value === val; })) el.value = f.def || el.options[0].value;
       else el.value = val;
     });
+  }
+
+  // ---------- the UMS address, and the lists it gives (like New Admission) ----------
+  /* Organization / Program / Session / Course are the UMS's own lists for the first address in
+     the box, fetched the way its Create Exam page fetches them. An option's value is its TEXT —
+     what validate() and the page's own pick-by-text work with — and its UMS id rides along in
+     data-id for the next list down. Until Fetch Data runs, the remembered choice stands alone in
+     its dropdown, so the preview still reads. Reading only: nothing is sent but list requests. */
+  const CASC = [
+    { id: "exOrg" },
+    { id: "exProgram", path: "/Administration/CommonAjax/LoadProgram", body: function (ids) { return { organizationIds: ids.exOrg, isAuthorized: "true" }; } },
+    { id: "exSession", path: "/Administration/CommonAjax/LoadSession", body: function (ids) { return { programIds: ids.exProgram, isAuthorized: "true" }; } },
+    { id: "exCourse", path: "/Administration/CommonAjax/LoadCourse", body: function (ids) { return { programIds: ids.exProgram, sessionIds: ids.exSession }; } }
+  ];
+  let fetched = false, connSeq = 0;
+  function keepOption(sel, text) {
+    if (!sel) return;
+    if (![].some.call(sel.options || [], function (o) { return o.value === text; })) {
+      sel.innerHTML = "";
+      const o = document.createElement("option"); o.value = text; o.textContent = text || t("ex_pick_fetch"); sel.appendChild(o);
+    }
+    sel.value = text;
+  }
+  function setOptions(sel, list, want) {
+    sel.innerHTML = "";
+    const ph = document.createElement("option"); ph.value = ""; ph.textContent = t("ex_pick"); sel.appendChild(ph);
+    list.forEach(function (it) { const o = document.createElement("option"); o.value = it.name; o.textContent = it.name; o.setAttribute("data-id", it.id); sel.appendChild(o); });
+    const w = String(want || "").trim().toLowerCase();
+    const hit = list.find(function (it) { return it.name.toLowerCase() === w; });
+    sel.value = hit ? hit.name : "";
+    return !!hit;
+  }
+  function idOf(sel) { const o = sel && sel.options[sel.selectedIndex]; return o ? (o.getAttribute("data-id") || "") : ""; }
+  /* UMS wraps lists under varying keys (returnProgramList, returnSessionList, …): the first array. */
+  function normList(raw) {
+    let arr = Array.isArray(raw) ? raw : null;
+    if (!arr && raw && typeof raw === "object") { const k = Object.keys(raw).find(function (x) { return Array.isArray(raw[x]); }); arr = k ? raw[k] : []; }
+    const seen = {};
+    return (arr || []).map(function (it) {
+      return { id: String(it.Value != null ? it.Value : it.value != null ? it.value : it.Id != null ? it.Id : it.id != null ? it.id : ""), name: String(it.Text != null ? it.Text : it.text != null ? it.text : it.Name != null ? it.Name : it.name || "").trim() };
+    }).filter(function (x) { if (!x.id || x.id === "0" || !x.name || seen[x.id]) return false; seen[x.id] = 1; return true; });
+  }
+  function firstBase() {
+    const r = X().parseServers($("exServers") ? $("exServers").value : "");
+    return r.ok ? r.list[0].base : "";
+  }
+  function setConn(state, why) {
+    const el = $("exConn"); if (!el) return;
+    el.className = "crmconn" + (state ? " " + state : "");
+    el.textContent = state === "busy" ? t("checking") : state === "ok" ? t("crm_reach_ok") : state === "no" ? (why || t("crm_reach_no")) : t("conn_unchecked");
+  }
+  function loadNote(text) { const n = $("exLoadNote"); if (n) n.textContent = text || ""; }
+  function loadBtn(on) {
+    const b = $("exLoad"); if (!b) return;
+    b.disabled = on; b.classList.toggle("loading", on);
+    const s = b.querySelector("[data-i18n]"); if (s) s.textContent = t(on ? "ex_loading" : "ex_load");
+  }
+  /* The list requests carry the Create Exam page as Referer/Origin, as New Admission's do — a
+     session rule scoped to this host, never touching a request a UMS page makes itself. */
+  let refBase = "";
+  async function refererRule(base) {
+    try {
+      if (base === refBase || !(chrome.declarativeNetRequest && chrome.declarativeNetRequest.updateSessionRules)) return;
+      const host = base.replace(/^https:\/\//i, "").replace(/\/.*$/, ""), reg = host.split(".").slice(-2).join(".");
+      await chrome.declarativeNetRequest.updateSessionRules({
+        removeRuleIds: [8802],
+        addRules: [{ id: 8802, priority: 1,
+          action: { type: "modifyHeaders", requestHeaders: [{ header: "referer", operation: "set", value: base + "/Exam/Exams/CreateExam" }, { header: "origin", operation: "set", value: base }] },
+          condition: { requestDomains: [host], resourceTypes: ["xmlhttprequest"], excludedInitiatorDomains: [reg] } }]
+      });
+      refBase = base;
+    } catch (e) {}
+  }
+  async function umsPost(base, path, data) {
+    const body = new URLSearchParams(); Object.keys(data).forEach(function (k) { body.append(k, data[k] == null ? "" : data[k]); });
+    const r = await fetch(base + path, { method: "POST", credentials: "include", cache: "no-store",
+      headers: { "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8", "X-Requested-With": "XMLHttpRequest" }, body: body });
+    if (X().isLogin(r.url)) throw new Error("login");
+    const txt = await r.text();
+    try { return JSON.parse(txt); } catch (e) { throw new Error(path + ": HTTP " + r.status); }
+  }
+  /* Fill the lists from level `from` down, each keeping the remembered choice when the UMS has it. */
+  async function loadFrom(from, wants) {
+    const base = firstBase();
+    const ids = {};
+    for (let i = 0; i < CASC.length; i++) {
+      const c = CASC[i], sel = $(c.id);
+      if (i < from) { ids[c.id] = idOf(sel); continue; }
+      let list;
+      if (i === 0) list = wants.__orgs;
+      else {
+        const up = CASC[i - 1].id;
+        if (!ids[up]) { setOptions(sel, [], ""); ids[c.id] = ""; continue; }
+        list = normList(await umsPost(base, c.path, c.body(ids)));
+      }
+      const had = setOptions(sel, list, wants[c.id]);
+      ids[c.id] = idOf(sel);
+      if (!had && wants[c.id]) loadNote(t("ex_load_missing").replace("{what}", t(c.id === "exOrg" ? "ex_org_l" : c.id === "exProgram" ? "ex_program_l" : c.id === "exSession" ? "ex_session_l" : "ex_course_l")).replace("{name}", wants[c.id]));
+    }
+  }
+  async function fetchData() {
+    const base = firstBase();
+    if (!base) { loadNote(t("ex_need_base")); setConn("no", t("ex_need_base")); return; }
+    const mine = ++connSeq;
+    loadBtn(true); setConn("busy"); loadNote("");
+    try {
+      await refererRule(base);
+      const r = await fetch(base + "/Exam/Exams/CreateExam", { credentials: "include", cache: "no-store" });
+      if (X().isLogin(r.url)) throw new Error("login");
+      const doc = new DOMParser().parseFromString(await r.text(), "text/html");
+      const orgSel = doc.querySelector("#OrganizationId");
+      if (!orgSel) throw new Error(t("ex_no_create"));
+      const orgs = [].filter.call(orgSel.options, function (o) { return o.value && o.value !== "0"; }).map(function (o) { return { id: o.value, name: o.textContent.trim() }; });
+      const wants = { __orgs: orgs };
+      CASC.forEach(function (c) { wants[c.id] = $(c.id).value; });
+      await loadFrom(0, wants);
+      if (mine !== connSeq) return;
+      fetched = true;
+      setConn("ok");
+      if (!$("exLoadNote").textContent) loadNote(t("ex_loaded").replace("{base}", base));
+      save(); paintSections(); render();
+    } catch (e) {
+      if (mine !== connSeq) return;
+      const login = e && e.message === "login";
+      setConn("no", login ? t("ex_login_no") : t("crm_reach_no"));
+      loadNote(login ? t("ex_login_no_long").replace("{base}", base) : "⚠ " + ((e && e.message) || e));
+    } finally { loadBtn(false); }
+  }
+  async function cascadeChanged(i) {
+    if (!fetched) return;
+    const wants = {}; CASC.forEach(function (c) { wants[c.id] = $(c.id).value; });
+    try { loadNote(""); await loadFrom(i + 1, wants); } catch (e) { loadNote("⚠ " + ((e && e.message) || e)); }
+    save(); render();
   }
   /* Hide what the chosen mode and subject types do not use. Each input sits in a wrapper carrying
      data-exsec; a whole fieldset carries it too. */
@@ -203,6 +337,14 @@
     if ($("exHeadless")) $("exHeadless").addEventListener("click", function () { showMode = false; paintRun(); try { chrome.storage.local.set({ examShow: false }); } catch (e) {} });
     if ($("exRun")) $("exRun").addEventListener("click", runClick);
     if ($("exStop")) $("exStop").addEventListener("click", function () { if (A.examRun) A.examRun.stop(); status(t("ex_stopping")); });
+    if ($("exLoad")) $("exLoad").addEventListener("click", fetchData);
+    /* the address is remembered on its own, like New Admission's admBase; a new address means
+       the lists no longer belong to it until fetched again */
+    if ($("exServers")) $("exServers").addEventListener("input", function () {
+      try { chrome.storage.local.set({ examBase: this.value }); } catch (e) {}
+      fetched = false; setConn(null); loadNote("");
+    });
+    CASC.forEach(function (c, i) { const el = $(c.id); if (el) el.addEventListener("change", function () { cascadeChanged(i); }); });
     X().FIELDS.forEach(function (f) {
       const el = $(f.id); if (!el) return;
       el.addEventListener("input", onInput);
@@ -218,8 +360,14 @@
     wire();
     /* The dry run is ON every time the page opens — never remembered as off. */
     if ($("exDry")) $("exDry").checked = true;
-    const done = function (v, show) { fillForm(v); if (show === false) showMode = false; paintSections(); paintRun(); render(); };
-    try { chrome.storage.local.get([STORE_KEY, "examShow"], function (o) { done(o && o[STORE_KEY], o && o.examShow); }); }
+    const done = function (v, show, base) {
+      fillForm(v);
+      /* the last address typed wins; else the form's; else ums-4, as New Admission starts */
+      if ($("exServers")) $("exServers").value = base || (v && v.exServers) || "https://ums-4.osl.team";
+      if (show === false) showMode = false;
+      setConn(null); paintSections(); paintRun(); render();
+    };
+    try { chrome.storage.local.get([STORE_KEY, "examShow", "examBase"], function (o) { done(o && o[STORE_KEY], o && o.examShow, o && o.examBase); }); }
     catch (e) { done(null); }
   }
   /* The preview and the results are written by JS, so a language switch repaints them here. */

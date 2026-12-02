@@ -1114,21 +1114,29 @@
     <section id="pgExam" class="page">
       <div class="wrap">
         <div class="card">
-          <div class="ch"><h2 data-i18n="ex_h">Exam Create</h2></div>
+          <div class="ch"><h2 data-i18n="ex_h">Exam Create</h2><span class="crmconn" id="exConn" style="margin-left:auto"></span></div>
           <p class="hint" data-i18n="ex_intro" style="margin:0 0 6px"></p>
+
+          <!-- the UMS address, like New Admission's: remembered, checked, and the source of the
+               Organization / Program / Session / Course lists below -->
+          <div class="row-actions" style="align-items:end;gap:14px;flex-wrap:wrap;margin-top:8px">
+            <div style="flex:1 1 320px;min-width:220px"><label data-i18n="ex_servers_l"></label>
+              <input id="exServers" spellcheck="false" data-ph="ex_servers_ph"></div>
+            <button class="btn g" id="exLoad" style="height:var(--ctl-h);gap:7px"><span class="ldico">⟳</span><span data-i18n="ex_load">Fetch Data</span></button>
+          </div>
+          <span class="hint" id="exLoadNote" style="display:block;margin:6px 0 0"></span>
 
           <fieldset><legend data-i18n="ex_g_basic"></legend>
             <div class="admgrid four">
-              <div><label data-i18n="ex_servers_l"></label><input id="exServers" spellcheck="false" data-ph="ex_servers_ph"></div>
+              <div><label data-i18n="ex_org_l"></label><select id="exOrg" data-cascade="1"></select></div>
+              <div><label data-i18n="ex_program_l"></label><select id="exProgram" data-cascade="1"></select></div>
+              <div><label data-i18n="ex_session_l"></label><select id="exSession" data-cascade="1"></select></div>
+              <div><label data-i18n="ex_course_l"></label><select id="exCourse" data-cascade="1"></select></div>
+            </div>
+            <div class="admgrid four">
               <div><label data-i18n="ex_type_l"></label><select id="exType"><option value="live" data-i18n="ex_type_live"></option><option value="practice" data-i18n="ex_type_practice"></option></select></div>
               <div><label data-i18n="ex_mode_l"></label><select id="exMode"><option value="mcq" data-i18n="ex_mode_mcq"></option><option value="mcq_written" data-i18n="ex_mode_mcq_written"></option><option value="written_only" data-i18n="ex_mode_written_only"></option><option value="saq_only" data-i18n="ex_mode_saq_only"></option><option value="mcq_saq" data-i18n="ex_mode_mcq_saq"></option></select></div>
               <div><label data-i18n="ex_ver_l"></label><select id="exVersion"><option value="both" data-i18n="ex_ver_both"></option><option value="bangla" data-i18n="ex_ver_bangla"></option><option value="english" data-i18n="ex_ver_english"></option></select></div>
-            </div>
-            <div class="admgrid four">
-              <div><label data-i18n="ex_org_l"></label><input id="exOrg" spellcheck="false"></div>
-              <div><label data-i18n="ex_session_l"></label><input id="exSession" spellcheck="false"></div>
-              <div><label data-i18n="ex_program_l"></label><input id="exProgram" spellcheck="false"></div>
-              <div><label data-i18n="ex_course_l"></label><input id="exCourse" spellcheck="false"></div>
             </div>
           </fieldset>
 

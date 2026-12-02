@@ -51,17 +51,30 @@
   /* "2", "1,3", "1 3", [1, 3] → the servers to run on. A value that is not a plain number is
      refused, whole list and all: EXAM V5 turned "x.example.com/#" into a host outside osl.team and
      typed the UMS password into it. Blank is refused too, rather than meaning server 0. */
+  /* A UMS address as typed — "https://ums-4.osl.team", with or without a trailing path — or the bare
+     server number the earlier versions took ("4", "0" = ums.osl.team). → { server, base } or null.
+     An address must be https and pass canWrite as typed; only its origin is kept. */
+  function serverOf(it) {
+    if (/^\d{1,3}$/.test(it)) {
+      const n = String(Number(it));
+      return { server: n, base: n === "0" ? "https://ums.osl.team" : "https://ums-" + n + ".osl.team" };
+    }
+    if (!/^https:\/\//i.test(it)) return null;
+    let u; try { u = new URL(it); } catch (e) { return null; }
+    if (!canWrite(u.origin)) return null;
+    const m = u.hostname.toLowerCase().match(/^ums(?:-(\d+))?\.osl\.team$/);
+    return { server: m && m[1] ? String(Number(m[1])) : "0", base: u.origin.toLowerCase() };
+  }
   function parseServers(input) {
     const items = Array.isArray(input) ? input.map(str) : str(input).split(/[\s,]+/).filter(Boolean);
-    if (!items.length) return { ok: false, why: "কোন সার্ভারে চলবে লেখো — যেমন 2 (ums-2.osl.team), 0 (ums.osl.team), বা 1,3" };
+    if (!items.length) return { ok: false, why: "UMS ঠিকানা লেখো — যেমন https://ums-4.osl.team (একাধিক হলে comma দিয়ে)" };
     const out = [], seen = {};
     for (let i = 0; i < items.length; i++) {
-      const it = items[i];
-      if (!/^\d{1,3}$/.test(it)) return { ok: false, why: "সার্ভার শুধু সংখ্যা হতে পারে: \"" + it + "\" চলবে না" };
-      const n = String(Number(it));
-      if (seen[n]) continue;
-      seen[n] = 1;
-      out.push({ server: n, base: n === "0" ? "https://ums.osl.team" : "https://ums-" + n + ".osl.team" });
+      const sv = serverOf(items[i]);
+      if (!sv) return { ok: false, why: "\"" + items[i] + "\" চলবে না — শুধু https://ums.osl.team বা https://ums-N.osl.team (test server)" };
+      if (seen[sv.base]) continue;
+      seen[sv.base] = 1;
+      out.push(sv);
     }
     return { ok: true, list: out };
   }
@@ -465,7 +478,7 @@
      all = always, mcq / ow / saq = that section, mcqS / mcqM / owS / owM = single or multiple
      subject type inside it. validate() reads the same names. */
   const FIELDS = [
-    { id: "exServers", key: "servers", sec: "all" },
+    { id: "exServers", key: "servers", sec: "all", def: "https://ums-4.osl.team" },
     { id: "exType", key: "examType", sec: "all", def: "live" },
     { id: "exMode", key: "examMode", sec: "all", def: "mcq" },
     { id: "exVersion", key: "examVersion", sec: "all", def: "both" },

@@ -37,6 +37,15 @@ const throws = (fn) => { try { fn(); return false; } catch (e) { return true; } 
   check("a negative or decimal number is refused", !E.parseServers("-1").ok && !E.parseServers("2.5").ok);
   check("an empty array entry is refused, not read as server 0", !E.parseServers([2, ""]).ok && !E.parseServers([null]).ok);
 
+  /* 14.108.0: the address as typed, like New Admission's UMS Address */
+  const u1 = E.parseServers("https://ums-4.osl.team");
+  check("address: https://ums-4.osl.team → server 4", u1.ok && u1.list[0].base === "https://ums-4.osl.team" && u1.list[0].server === "4", J(u1));
+  check("address: a trailing slash or path keeps only the origin", E.parseServers("https://ums-4.osl.team/Exam/Exams/CreateExam").list[0].base === "https://ums-4.osl.team" && E.parseServers("https://UMS-4.osl.team/").list[0].base === "https://ums-4.osl.team");
+  check("address: https://ums.osl.team → server 0", E.parseServers("https://ums.osl.team").list[0].server === "0");
+  check("address: several, comma-separated, duplicates dropped (an address and its number are the same server)", (function () { const r = E.parseServers("https://ums-4.osl.team, https://ums-41.osl.team, 4"); return r.ok && r.list.map((x) => x.server).join() === "4,41"; })());
+  check("address: http, another host, a look-alike, orgbd.net and umsbd.net are refused",
+    !E.parseServers("http://ums-4.osl.team").ok && !E.parseServers("https://qa.osl.team").ok && !E.parseServers("https://ums-4.osl.team.evil.com").ok &&
+    !E.parseServers("https://orgbd.net").ok && !E.parseServers("https://umsbd.net").ok && !E.parseServers("ums-4.osl.team").ok);
   check("canWrite: ums-2.osl.team", E.canWrite("https://ums-2.osl.team"));
   check("canWrite: ums.osl.team", E.canWrite("https://ums.osl.team/Exam/Exams/CreateExam"));
   check("canWrite: not orgbd.net (Course Cancel may write there, exams may not)", !E.canWrite("https://orgbd.net"));
@@ -230,10 +239,13 @@ const APPJS = read("app.js");
     const v = {}; E.FIELDS.forEach((f) => { v[f.id] = f.def || ""; }); v.exServers = "2"; v.exMcqSubject = "Physics";
     const r = E.validate(E.rawFromForm(v)); return r.ok;
   })());
-  check("select defaults are options that exist", E.FIELDS.filter((f) => /<select id="/.test(HTML) && new RegExp('<select id="' + f.id + '"').test(HTML)).every((f) => {
+  /* the four cascade dropdowns are filled from the UMS (data-cascade), not from the markup */
+  const isCascade = (id) => new RegExp('<select id="' + id + '" data-cascade="1"').test(HTML);
+  check("select defaults are options that exist", E.FIELDS.filter((f) => new RegExp('<select id="' + f.id + '"').test(HTML) && !isCascade(f.id)).every((f) => {
     const at = HTML.indexOf('<select id="' + f.id + '"'), body = HTML.slice(at, HTML.indexOf("</select>", at));
     return new RegExp('value="' + f.def + '"').test(body);
   }));
+  check("Organization / Program / Session / Course are dropdowns filled from the UMS", ["exOrg", "exProgram", "exSession", "exCourse"].every(isCascade));
 }
 
 /* ---- 14.98.0: wiring ---- */
@@ -249,8 +261,16 @@ const APPJS = read("app.js");
   const war = (M.web_accessible_resources || [])[0] || { resources: [] };
   check("manifest lists both scripts", war.resources.indexOf("menus/exam/exam-core.js") >= 0 && war.resources.indexOf("menus/exam/exam.js") >= 0);
   const ui = read("menus/exam/exam.js");
-  check("the form page itself sends nothing: no fetch, no tab, no injection — the run is exam-run.js",
-    !/\bfetch\(|XMLHttpRequest|chrome\.(tabs|scripting|runtime)/.test(ui));
+  /* The form page reads lists and nothing else: one GET of Create Exam and the three CommonAjax
+     list POSTs, at the address parseServers allowed. No tab, no injection — the run is exam-run.js. */
+  check("the form page opens no tab and injects nothing", !/new XMLHttpRequest|chrome\.(tabs|scripting|runtime)/.test(ui));
+  check("…it fetches only Create Exam (GET) and the three CommonAjax lists",
+    (ui.match(/\bfetch\(/g) || []).length === 2 &&
+    /fetch\(base \+ "\/Exam\/Exams\/CreateExam", \{ credentials: "include", cache: "no-store" \}\)/.test(ui) &&
+    (ui.match(/path: "\/Administration\/CommonAjax\/Load(Program|Session|Course)"/g) || []).length === 3 &&
+    /fetch\(base \+ path, \{ method: "POST"/.test(ui));
+  check("…from the first address parseServers allowed (only ums.osl.team / ums-N.osl.team)", /const r = X\(\)\.parseServers\(/.test(ui) && /return r\.ok \? r\.list\[0\]\.base : ""/.test(ui));
+  check("the address is remembered on its own (examBase), like New Admission's", /chrome\.storage\.local\.set\(\{ examBase: this\.value \}\)/.test(ui) && /"examBase"\]/.test(ui));
   check("exam-run.js loads after the core and before exam.js",
     HTML.indexOf('src="menus/exam/exam-run.js"') > HTML.indexOf('src="menus/exam/exam-core.js"') &&
     HTML.indexOf('src="menus/exam/exam.js"') > HTML.indexOf('src="menus/exam/exam-run.js"') &&
