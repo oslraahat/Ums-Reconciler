@@ -721,6 +721,10 @@
   #pgExam legend{padding:0 6px;font-weight:700;font-size:12.5px;color:var(--mut)}
   #pgExam .admgrid{gap:11px;margin-top:8px}
   #pgExam .admgrid.four{grid-template-columns:repeat(4,minmax(0,1fr))}
+  #pgExam .exaddr{display:flex;gap:6px;align-items:stretch}
+  #pgExam .exaddr input{flex:1;min-width:0}
+  #pgExam .exaddr .btn{flex:none;height:var(--ctl-h);padding:0 8px;gap:4px;font-size:12.5px;white-space:nowrap}
+  #pgExam .exaddr input{padding-left:10px;padding-right:6px}
   @media (max-width:820px){ #pgExam .admgrid.four{grid-template-columns:1fr 1fr} }
   #pgExam .extbl{width:100%;border-collapse:collapse;font-size:13px;margin-top:6px}
   #pgExam .extbl th,#pgExam .extbl td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
@@ -1117,27 +1121,23 @@
           <div class="ch"><h2 data-i18n="ex_h">Exam Create</h2><span class="crmconn" id="exConn" style="margin-left:auto"></span></div>
           <p class="hint" data-i18n="ex_intro" style="margin:0 0 6px"></p>
 
-          <!-- the UMS address, like New Admission's: remembered, checked, and the source of the
-               Organization / Program / Session / Course lists below -->
-          <div class="row-actions" style="align-items:end;gap:14px;flex-wrap:wrap;margin-top:8px">
-            <div style="flex:1 1 320px;min-width:220px"><label data-i18n="ex_servers_l"></label>
-              <input id="exServers" spellcheck="false" data-ph="ex_servers_ph"></div>
-            <button class="btn g" id="exLoad" style="height:var(--ctl-h);gap:7px"><span class="ldico">⟳</span><span data-i18n="ex_load">Fetch Data</span></button>
-          </div>
-          <span class="hint" id="exLoadNote" style="display:block;margin:6px 0 0"></span>
-
           <fieldset><legend data-i18n="ex_g_basic"></legend>
+            <div class="admgrid four">
+              <!-- the UMS address, like New Admission's: remembered, checked, and the source of the
+                   Organization / Program / Session / Course lists below; a cell like the others -->
+              <div><label data-i18n="ex_servers_l"></label>
+                <div class="exaddr"><input id="exServers" spellcheck="false" data-ph="ex_servers_ph"><button class="btn g" id="exLoad" data-title="ex_load_t" title=""><span class="ldico">⟳</span><span data-i18n="ex_load">Fetch</span></button></div></div>
+              <div><label data-i18n="ex_type_l"></label><select id="exType"><option value="live" data-i18n="ex_type_live"></option><option value="practice" data-i18n="ex_type_practice"></option></select></div>
+              <div><label data-i18n="ex_mode_l"></label><select id="exMode"><option value="mcq" data-i18n="ex_mode_mcq"></option><option value="mcq_written" data-i18n="ex_mode_mcq_written"></option><option value="written_only" data-i18n="ex_mode_written_only"></option><option value="saq_only" data-i18n="ex_mode_saq_only"></option><option value="mcq_saq" data-i18n="ex_mode_mcq_saq"></option></select></div>
+              <div><label data-i18n="ex_ver_l"></label><select id="exVersion"><option value="both" data-i18n="ex_ver_both"></option><option value="bangla" data-i18n="ex_ver_bangla"></option><option value="english" data-i18n="ex_ver_english"></option></select></div>
+            </div>
             <div class="admgrid four">
               <div><label data-i18n="ex_org_l"></label><select id="exOrg" data-cascade="1"></select></div>
               <div><label data-i18n="ex_program_l"></label><select id="exProgram" data-cascade="1"></select></div>
               <div><label data-i18n="ex_session_l"></label><select id="exSession" data-cascade="1"></select></div>
               <div><label data-i18n="ex_course_l"></label><select id="exCourse" data-cascade="1"></select></div>
             </div>
-            <div class="admgrid four">
-              <div><label data-i18n="ex_type_l"></label><select id="exType"><option value="live" data-i18n="ex_type_live"></option><option value="practice" data-i18n="ex_type_practice"></option></select></div>
-              <div><label data-i18n="ex_mode_l"></label><select id="exMode"><option value="mcq" data-i18n="ex_mode_mcq"></option><option value="mcq_written" data-i18n="ex_mode_mcq_written"></option><option value="written_only" data-i18n="ex_mode_written_only"></option><option value="saq_only" data-i18n="ex_mode_saq_only"></option><option value="mcq_saq" data-i18n="ex_mode_mcq_saq"></option></select></div>
-              <div><label data-i18n="ex_ver_l"></label><select id="exVersion"><option value="both" data-i18n="ex_ver_both"></option><option value="bangla" data-i18n="ex_ver_bangla"></option><option value="english" data-i18n="ex_ver_english"></option></select></div>
-            </div>
+            <span class="hint" id="exLoadNote" style="display:block;margin:6px 0 0"></span>
           </fieldset>
 
           <fieldset data-exsec="mcq"><legend data-i18n="ex_g_mcq"></legend>
