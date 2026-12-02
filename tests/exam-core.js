@@ -159,10 +159,10 @@ const v = (over) => E.validate(Object.assign({}, BASE, over));
   check("OW subjects fall back to the MCQ subjects", v({ examMode: "mcq_written", mcqSubjectType: "multiple", mcqSubjects: "Physics, Chemistry", totalQuestions: 10, onlineWrittenSubjectType: "multiple", onlineWrittenTotalQuestions: 4, onlineWrittenFullMarks: 40, routineDurationMinutes: 60 }).p.ow.plan.length === 2);
 }
 {
-  const s = v({ examMode: "saq_only", saqSubject: "Chemistry", saqTotalQuestions: 4, saqFullMarks: 20 });
+  const s = v({ examType: "inbranch", examMode: "saq_only", saqSubject: "Chemistry", saqTotalQuestions: 4, saqFullMarks: 20 });
   check("SAQ only", s.ok && s.p.saq.perQuestion === 5 && s.p.saq.code === "Chem", J(s.errors));
-  check("SAQ subject falls back to the MCQ subject", v({ examMode: "mcq_saq" }).p.saq.subject === "Physics");
-  check("SAQ 20 over 3 refused", !v({ examMode: "saq_only", saqSubject: "Chemistry", saqTotalQuestions: 3, saqFullMarks: 20 }).ok);
+  check("SAQ subject falls back to the MCQ subject", v({ examType: "inbranch", examMode: "mcq_saq" }).p.saq.subject === "Physics");
+  check("SAQ 20 over 3 refused", !v({ examType: "inbranch", examMode: "saq_only", saqSubject: "Chemistry", saqTotalQuestions: 3, saqFullMarks: 20 }).ok);
 }
 
 /* ---- the routine covers the whole exam ---- */
@@ -183,8 +183,10 @@ const v = (over) => E.validate(Object.assign({}, BASE, over));
   const p = v({}).p;
   const pre = E.examPrefix(Date.UTC(2026, 11, 1, 9, 5, 7), p);
   check("prefix: Dhaka date and time to the second", pre === "20261201 150507 Live MCQ -", pre);
-  const ow = v({ examType: "practice", examMode: "written_only", onlineWrittenSubject: "Physics", onlineWrittenScriptUploadType: "20", routineDurationMinutes: 60 }).p;
-  check("prefix: practice OW split", E.examPrefix(Date.UTC(2026, 11, 1, 9, 5, 7), ow) === "20261201 150507 Practice OW Split -");
+  const ow = v({ examType: "live", examMode: "written_only", onlineWrittenSubject: "Physics", onlineWrittenScriptUploadType: "20", routineDurationMinutes: 60 }).p;
+  check("prefix: live OW split", E.examPrefix(Date.UTC(2026, 11, 1, 9, 5, 7), ow) === "20261201 150507 Live OW Split -");
+  check("prefix: practice MCQ", E.examPrefix(Date.UTC(2026, 11, 1, 9, 5, 7), v({ examType: "practice" }).p) === "20261201 150507 Practice MCQ -");
+  check("prefix: in-branch SAQ", E.examPrefix(Date.UTC(2026, 11, 1, 9, 5, 7), v({ examType: "inbranch", examMode: "saq_only", saqSubject: "Chemistry", saqTotalQuestions: 4, saqFullMarks: 20 }).p) === "20261201 150507 In-Branch SAQ -");
   const rows = [
     { examId: "900", examCode: "E900", examName: "20261201 150400 Live MCQ - Physics" },
     { examId: "905", examCode: "E905", examName: "<b>20261201 150507 Live MCQ -</b> Physics" }
@@ -476,7 +478,7 @@ const docxTests = (async function () {
   check("its window is worked out AT that step, from Date.now(), by routineWindow (Dhaka)", /if \(a\.step === "routine"\) \{ msg\.window = X\(\)\.routineWindow\(Date\.now\(\), p\)/.test(start));
   check("the page itself computes no time (no new Date / getHours)", !/new Date|getHours|toLocale/.test(R));
   check("the page checks server, address and jQuery first", /canWrite\(location\.origin\)/.test(R) && /\\\/Administration\\\/ExamRoutine\\\/Create/.test(R) && /!root\.jQuery/.test(R));
-  check("platform by value, refused if the page lacks it (MCQ live 2, practice 3)", /p\.flags\.isSaq \? "1" : \(p\.flags\.isPractice \? "3" : "2"\)/.test(R) && /Exam Platform-এ " \+ pv \+ " নেই/.test(R));
+  check("platform by value from the exam type (in-branch 1, live 2, practice 3), refused if the page lacks it", /p\.flags\.isInBranch \? "1" : \(p\.flags\.isPractice \? "3" : "2"\)/.test(R) && /Exam Platform-এ " \+ pv \+ " নেই/.test(R));
   check("the times are read back after they are set", /st\.value !== w\.start \|\| en\.value !== w\.end/.test(R));
   check("the exam row: picked by [code], every unique set of THAT exam ticked", /await pickExam\(msg\.exam\)/.test(R) && /"\.uniqueSet_" \+ String\(msg\.exam\.examId\)/.test(R) && /if \(!sets\) return/.test(R));
   check("a refused row stops before publish", R.indexOf("Exam-এর সারি যোগ হয়নি") > 0 && R.indexOf("Exam-এর সারি যোগ হয়নি") < R.indexOf("#btnCreateAndPublishRoutine"));
@@ -569,7 +571,7 @@ function saqDoc(code, n, mark) {
   return "<?xml version=\"1.0\"?><w:document xmlns:w=\"x\"><w:body>" + body + "</w:body></w:document>";
 }
 const saqTests = owTests.then(async function () {
-  const vS = (o) => E.validate(Object.assign({ servers: "4", examType: "live", examMode: "saq_only", saqSubject: "Chemistry", saqTotalQuestions: 2, saqFullMarks: 9, durationMinutes: 20 }, o));
+  const vS = (o) => E.validate(Object.assign({ servers: "4", examType: "inbranch", examMode: "saq_only", saqSubject: "Chemistry", saqTotalQuestions: 2, saqFullMarks: 9, durationMinutes: 20 }, o));
   const p = vS({}).p;
   check("SAQ: 9 marks over 2 = 4.5 each", p.saq.perQuestion === 4.5);
   const req = D.writtenRequest(p, "saq");
@@ -595,7 +597,7 @@ const saqTests = owTests.then(async function () {
   check("SAQ steps: word import, then the PDFs, both before the question set", start.indexOf("IMPORT_SAQ, step") > 0 && start.indexOf("IMPORT_PDF, step") > start.indexOf("IMPORT_SAQ, step") && start.indexOf("QSET, step") > start.indexOf("IMPORT_PDF, step"));
   check("a page that goes away mid-step is 'unsure', not a crash of the whole run", /catch \(e\) \{\s*return \{ ok: false, sent: null, why: "পাতা মাঝপথে বদলে গেছে/.test(RUN));
   const FS = PAGE.slice(PAGE.indexOf("async function fillSaq("), PAGE.indexOf("async function fill(msg)"));
-  check("SAQ fill: In-Branch platform for any SAQ exam", /const platWant = f\.isSaq \? "In-Branch Exam"/.test(PAGE));
+  check("fill: the platform follows the exam type (In-Branch / Practice / Live)", /const platWant = f\.isInBranch \? "In-Branch Exam" : \(f\.isPractice \? "Practice Exam" : "Live Exam"\)/.test(PAGE));
   check("SAQ fill: print from uploaded PDF, priority 2 — refused if the page lacks them", /#isPrintFromUploadedPdf/.test(FS) && /if \(!pdf\) return/.test(FS) && /o\.value === "2"/.test(FS));
   check("SAQ fill: MCQ + SAQ needs its print template, no first-option fallback", /optionByText\(tpl, "Split MCQ_10_SAQ_4_A4"\)/.test(FS) && /if \(!pick\.ok\) return/.test(FS) && !/realOptions\(tpl\)\[0\]|tplOpts\[1\]/.test(FS));
   check("SAQ fill: SAQ-only carries its own duration and target page", /if \(f\.isSaqOnly\) \{[\s\S]*?#targetPage[\s\S]*?#durationHour/.test(FS));
@@ -761,6 +763,21 @@ const routineTests = liveTests.then(async function () {
   const empty = g4.UMSEXAMPAGE._read({ children: cells.map((c, i) => el(i === 6 ? "" : c)) });
   check("readRoutineRow: an empty Total Student is NaN, which blocks the publish", isNaN(empty.students));
 });
+
+/* ---- 14.111.0: which modes each exam type may have (the team's rule, 02 Dec 2026) ---- */
+{
+  const base = { servers: "https://ums-4.osl.team", mcqSubject: "Physics", totalQuestions: 10, durationMinutes: 10, onlineWrittenSubject: "Physics", saqSubject: "Chemistry", saqTotalQuestions: 4, saqFullMarks: 20, routineDurationMinutes: 60 };
+  const ok = (type, mode) => E.validate(Object.assign({}, base, { examType: type, examMode: mode })).ok;
+  check("Live: MCQ, MCQ + OW, OW only — yes; SAQ, MCQ + SAQ — no",
+    ok("live", "mcq") && ok("live", "mcq_written") && ok("live", "written_only") && !ok("live", "saq_only") && !ok("live", "mcq_saq"));
+  check("Practice: MCQ only", ok("practice", "mcq") && !ok("practice", "mcq_written") && !ok("practice", "written_only") && !ok("practice", "saq_only") && !ok("practice", "mcq_saq"));
+  check("In-Branch: SAQ and MCQ + SAQ only", ok("inbranch", "saq_only") && ok("inbranch", "mcq_saq") && !ok("inbranch", "mcq") && !ok("inbranch", "mcq_written") && !ok("inbranch", "written_only"));
+  check("a refused pair says what the type allows", /SAQ হয় In-Branch-এ/.test(E.validate(Object.assign({}, base, { examType: "live", examMode: "saq_only" })).errors.join()));
+  check("modesFor", J(E.modesFor("practice")) === J(["mcq"]) && J(E.modesFor("inbranch")) === J(["saq_only", "mcq_saq"]) && J(E.modesFor("x")) === J([]));
+  check("the type dropdown has In-Branch", /<option value="inbranch" data-i18n="ex_type_inbranch">/.test(HTML));
+  const UI = read("menus/exam/exam.js");
+  check("the mode dropdown offers only the type's modes, and falls back to the first", /o\.hidden = !allowed; o\.disabled = !allowed;/.test(UI) && /if \(ok\.length && ok\.indexOf\(mo\.value\) < 0\) mo\.value = ok\[0\]/.test(UI) && /function paintSections\(\) \{\s*paintModes\(\);/.test(UI));
+}
 
 routineTests.then(function () {
   console.log(fail ? "\n" + fail + " FAILED" : "\nসব ঠিক আছে");

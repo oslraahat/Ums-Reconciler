@@ -260,13 +260,21 @@
 
   /* ───────────────────────── the exam ───────────────────────── */
 
-  const TYPES = { live: 1, practice: 1 };
+  const TYPES = { live: 1, practice: 1, inbranch: 1 };
   const MODES = { mcq: 1, mcq_written: 1, written_only: 1, saq_only: 1, mcq_saq: 1 };
   const VERSIONS = { both: 1, bangla: 1, english: 1 };
+  /* Which modes each exam type may have — the team's rule (02 Dec 2026), not the Create Exam page's:
+     ums-4 lets every platform tick every exam type, so nothing there stops a Live SAQ.
+       Live      MCQ, MCQ + Online Written, Online Written only
+       Practice  MCQ only
+       In-Branch SAQ, MCQ + SAQ */
+  const MODES_BY_TYPE = { live: ["mcq", "mcq_written", "written_only"], practice: ["mcq"], inbranch: ["saq_only", "mcq_saq"] };
+  function modesFor(type) { return (MODES_BY_TYPE[str(type).toLowerCase()] || []).slice(); }
 
   function flagsOf(mode, type) {
     return {
       isPractice: type === "practice",
+      isInBranch: type === "inbranch",
       isMcq: mode === "mcq" || mode === "mcq_written" || mode === "mcq_saq",
       isWritten: mode === "mcq_written" || mode === "written_only",
       isWrittenOnly: mode === "written_only",
@@ -293,7 +301,7 @@
     const multi = (p.mcq && p.mcq.multi) || (p.ow && p.ow.multi) ? " Multi" : "";
     const upload = f.isWritten ? (p.ow.uploadType === "20" ? " Split" : " QWise") : "";
     return "" + t.y + pad(t.mo) + pad(t.d) + " " + pad(t.h) + pad(t.mi) + pad(t.s) + " " +
-      (f.isPractice ? "Practice " : "Live ") + kind + multi + upload + " -";
+      (f.isInBranch ? "In-Branch " : f.isPractice ? "Practice " : "Live ") + kind + multi + upload + " -";
   }
 
   /* After Create, which row of the exam list is ours. Only rows whose name starts with this run's
@@ -344,9 +352,13 @@
     if (!servers.ok) errors.push(servers.why);
 
     const type = str(r.examType).toLowerCase();
-    if (!TYPES[type]) errors.push("Exam type হবে live বা practice");
+    if (!TYPES[type]) errors.push("Exam type হবে live, practice বা inbranch");
     const mode = str(r.examMode).toLowerCase();
     if (!MODES[mode]) errors.push("Exam mode হবে mcq, mcq_written, written_only, saq_only বা mcq_saq");
+    else if (TYPES[type] && modesFor(type).indexOf(mode) < 0) {
+      errors.push({ live: "Live exam-এ শুধু MCQ, MCQ + Online Written বা শুধু Online Written — SAQ হয় In-Branch-এ",
+        practice: "Practice exam-এ শুধু MCQ", inbranch: "In-Branch exam-এ শুধু SAQ বা MCQ + SAQ" }[type]);
+    }
     const version = str(r.examVersion).toLowerCase() || "both";
     if (!VERSIONS[version]) errors.push("Version হবে both, bangla বা english");
     if (errors.length) return { ok: false, errors: errors };
@@ -547,7 +559,7 @@
   }
 
   root.UMSEXAM = {
-    FIELDS: FIELDS, sectionOn: sectionOn, rawFromForm: rawFromForm,
+    FIELDS: FIELDS, sectionOn: sectionOn, rawFromForm: rawFromForm, modesFor: modesFor,
     splitList: splitList, blankIfZero: blankIfZero,
     canWrite: canWrite, parseServers: parseServers, isLogin: isLogin,
     shortNameOf: shortNameOf, matchSubject: matchSubject,

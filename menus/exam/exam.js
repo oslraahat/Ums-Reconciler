@@ -171,7 +171,17 @@
   }
   /* Hide what the chosen mode and subject types do not use. Each input sits in a wrapper carrying
      data-exsec; a whole fieldset carries it too. */
+  /* Exam Mode offers only what the chosen Exam Type may have (exam-core modesFor): Live — MCQ,
+     MCQ + Online Written, Online Written only; Practice — MCQ only; In-Branch — SAQ, MCQ + SAQ.
+     A mode the new type does not allow gives way to the type's first. */
+  function paintModes() {
+    const ty = $("exType"), mo = $("exMode"); if (!ty || !mo) return;
+    const ok = X().modesFor(ty.value);
+    [].forEach.call(mo.options, function (o) { const allowed = ok.indexOf(o.value) >= 0; o.hidden = !allowed; o.disabled = !allowed; });
+    if (ok.length && ok.indexOf(mo.value) < 0) mo.value = ok[0];
+  }
   function paintSections() {
+    paintModes();
     const v = readForm();
     [].forEach.call(document.querySelectorAll("#pgExam [data-exsec]"), function (el) {
       el.style.display = X().sectionOn(el.getAttribute("data-exsec"), v.exMode, v.exMcqType, v.exOwType) ? "" : "none";

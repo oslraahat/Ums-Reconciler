@@ -292,7 +292,7 @@
       // 4. platform, template, switches
       const plat = q("#examPlatform");
       if (!plat) return { ok: false, why: "Exam Platform (#examPlatform) পাতায় নেই" };
-      const platWant = f.isSaq ? "In-Branch Exam" : (f.isPractice ? "Practice Exam" : "Live Exam");
+      const platWant = f.isInBranch ? "In-Branch Exam" : (f.isPractice ? "Practice Exam" : "Live Exam");
       const pr = optionByText(plat, platWant);
       if (!pr.ok) return { ok: false, why: "Exam Platform \"" + platWant + "\" পাওয়া যায়নি। আছে: " + pr.list.join(" | ") };
       selectValue(plat, pr.option.value); await sleep(400);
@@ -709,7 +709,7 @@
 
       const plat = q("#ExamPlatform");
       if (!plat) return { ok: false, sent: false, why: "Exam Platform (#ExamPlatform) পাতায় নেই" };
-      const pv = p.flags.isSaq ? "1" : (p.flags.isPractice ? "3" : "2");
+      const pv = p.flags.isInBranch ? "1" : (p.flags.isPractice ? "3" : "2");
       if (![].some.call(plat.options, function (o) { return o.value === pv; })) return { ok: false, sent: false, why: "Routine-এর Exam Platform-এ " + pv + " নেই" };
       selectValue(plat, pv); await sleep(300);
 
